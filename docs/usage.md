@@ -78,7 +78,7 @@ then **Start**. Right-click a running service to copy its URL or Pipecat snippet
 - **Not discovered:** Unix sockets, servers on other ports, LAN endpoints. A
   server that needs a bearer token is not adopted (Start then reports the port busy
   because it wants a token); the app stores no token.
-- **STT pin.** The current pin is `pipecat-local-stt-server==0.6.0`: the app starts STT through
+- **STT pin.** The current pin is `pipecat-local-stt-server==0.7.0`: the app starts STT through
   its own CLI (`python -m stt_server serve --supervised`). An STT agent on another version
   is still adopted by its hello; the app only starts the pinned version.
 

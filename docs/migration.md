@@ -17,7 +17,7 @@ Phonon derived cache and `MOONSHINE_VOICE_CACHE` keep their existing semantics.
 Do not reset, move or delete caches for this migration.
 
 The TTS wheel remains `pipecat_local_tts_server-0.9.1-py3-none-any.whl` and STT
-requirements remain 0.6.0. Their fingerprints still identify existing environments
+requirements remain 0.6.0 for that baseline. Their fingerprints still identify existing environments
 as ready. This guarantee covers the shipped baseline: app version 0.4.0, build 468, which
 shipped as 0.9.1 under the old numbering (its bundle still reports 0.9.1), bundling TTS 0.9.1 and
 STT 0.6.0. An environment built by an earlier release, such
@@ -150,7 +150,7 @@ the wheel filename in `server-pins/tts/wheel.json`; STT: each engine's requireme
 stay cached). `RepositoryMigrationTests` fails with "Existing environment would refresh" for
 every affected service: that is the signal. Its fixture
 (`Tests/PipecatServiceToolbarTests/Fixtures/pre-extraction-environments.json`) is a record of
-what is installed today (the shipped 0.9.1/0.6.0 baseline), and every row must be ready under
+what is installed today (the shipped baseline, its STT rows moved to the current 0.7.0 pin), and every row must be ready under
 the current pins. Change it only when that refresh is intended: replace the affected rows with
 the fingerprints the new build writes (never add rows beside the old ones, which would then
 fail) and say in the changelog that existing environments will refresh.

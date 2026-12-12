@@ -43,6 +43,8 @@ public enum Service: String, CaseIterable, Identifiable, Sendable, Codable {
     case parakeet
     case nemotron
     case moonshine
+    case cohere
+    case cohereNano = "cohere_nano"
 
     public var id: String { rawValue }
     public var info: ServiceInfo { ServiceCatalog.info(for: self) }
@@ -54,6 +56,7 @@ public enum Service: String, CaseIterable, Identifiable, Sendable, Codable {
         case .phononQ8, .phononQ4: .phonon
         case .whisperLargeV3, .whisperMedium, .whisperSmall, .whisperBase, .whisperTiny: .whisper
         case .kyutai2B: .kyutai
+        case .cohereNano: .cohere
         default: self
         }
     }
@@ -227,7 +230,7 @@ public struct ServiceInfo: Sendable, Equatable {
     /// The LaunchAgent a `just` recipe installs for this family's default entry, if any:
     /// `pipecat.tts-server.<backend>` for every TTS backend (tone included) and
     /// `pipecat.stt-server[.<engine>]` for the STT families. Variants (Phonon q8/q4,
-    /// Whisper sizes, Kyutai 2.6B) and Apple Speech have none.
+    /// Whisper sizes, Kyutai 2.6B, Cohere Nano) and Apple Speech have none.
     public var launchdLabel: String? {
         switch kind {
         case .tts: family == service ? "pipecat.tts-server.\(service.rawValue)" : nil
@@ -238,6 +241,7 @@ public struct ServiceInfo: Sendable, Equatable {
             case .parakeet: "pipecat.stt-server.parakeet"
             case .nemotron: "pipecat.stt-server.nemotron"
             case .moonshine: "pipecat.stt-server.moonshine"
+            case .cohere: "pipecat.stt-server.cohere"
             default: nil
             }
         }
@@ -298,7 +302,7 @@ public enum ServiceCatalog {
     public static let host = "127.0.0.1"
 
     /// Pins for the STT engines' environments (verified together).
-    public static let sttServerRequirement = "pipecat-local-stt-server==0.6.0"
+    public static let sttServerRequirement = "pipecat-local-stt-server==0.7.0"
 
     public static let all: [ServiceInfo] = Service.allCases.map(info(for:))
 
@@ -316,6 +320,8 @@ public enum ServiceCatalog {
         "kyutai/stt-1b-en_fr-mlx": "2b995724eef1e964b7ccb6a762b35a665c4abe0d",
         "mlx-community/parakeet-tdt-0.6b-v3": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
         "mlx-community/nemotron-3.5-asr-streaming-0.6b": "e550040c0478027ed679b2b6b0d055502c103663",
+        "CohereLabs/cohere-transcribe-2.0": "e317dfd3fbb332e2478a9d8f6672a5a73731ce6b",
+        "CohereLabs/cohere-transcribe-2.0-nano": "bb5db01cc62986c11ea68c7e141ca95a262cc35b",
     ]
 
     /// Every Hugging Face snapshot the install's model step downloads for `service`:
@@ -352,6 +358,16 @@ public enum ServiceCatalog {
             ]
         case .nemotron:
             return [HubSnapshot(repo: repo, revision: sttPinnedRevisions[repo])]
+        case .cohere:
+            // Upstream's `_MLX_AUDIO_ALLOW_PATTERNS`: weights and configs, not the repo's sample audio.
+            return [
+                HubSnapshot(
+                    repo: repo, revision: sttPinnedRevisions[repo],
+                    files: .patterns([
+                        "*.json", "*.safetensors", "*.py", "*.model", "*.tiktoken", "*.txt", "*.jinja", "*.jsonl",
+                        "*.yaml", "*.npz", "*.pth",
+                    ]))
+            ]
         default:
             return [HubSnapshot(repo: repo)]
         }
@@ -420,7 +436,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .whisper, kind: .stt, expectedBackendName: "mlx", displayName: "Whisper", tagline: "OpenAI's speech recognition on MLX",
                 runtime: .sttHelper(
-                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.6.0", "mlx-whisper==0.4.3"]),
+                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.7.0", "mlx-whisper==0.4.3"]),
                 port: 9565, model: .hub(repo: "mlx-community/whisper-large-v3-turbo"), licence: .mit,
                 streaming: false, symbol: "waveform.and.mic",
                 variantLabel: "Large v3 Turbo", variantDetail: "Fast and accurate")
@@ -459,14 +475,14 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .parakeet, kind: .stt, expectedBackendName: "parakeet", displayName: "Parakeet",
                 tagline: "NVIDIA's fast multilingual recognition",
-                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.6.0"]),
+                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.7.0"]),
                 port: 9765, model: .hub(repo: "mlx-community/parakeet-tdt-0.6b-v3"), licence: .ccBy4,
                 streaming: false, symbol: "hare")
         case .nemotron:
             ServiceInfo(
                 service: .nemotron, kind: .stt, expectedBackendName: "nemotron", displayName: "Nemotron",
                 tagline: "NVIDIA's multilingual speech recognition model",
-                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.6.0"]),
+                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.7.0"]),
                 port: 9865, model: .hub(repo: "mlx-community/nemotron-3.5-asr-streaming-0.6b"), licence: .other,
                 streaming: false, symbol: "brain")
         case .moonshine:
@@ -476,9 +492,25 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .moonshine, kind: .stt, expectedBackendName: "moonshine", displayName: "Moonshine",
                 tagline: "Small, fast English recognition",
-                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.6.0"]),
+                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.7.0"]),
                 port: 9965, model: .backendManaged(spec: "medium-streaming@en"), licence: .mit, streaming: false,
                 symbol: "moon.stars")
+        case .cohere:
+            // Commit-oriented: audio is buffered and decoded once at end of turn (no interims).
+            // 14 languages (ar de el en es fr it ja ko nl pl pt vi zh); anything else fails that
+            // session's decode, so a client offers only those or `auto`. The model is fixed per agent.
+            ServiceInfo(
+                service: .cohere, kind: .stt, expectedBackendName: "cohere", displayName: "Cohere Transcribe",
+                tagline: "Multilingual recognition, 14 languages",
+                runtime: .sttHelper(engine: "cohere", requirements: ["pipecat-local-stt-server[cohere]==0.7.0"]),
+                port: 10065, model: .hub(repo: "CohereLabs/cohere-transcribe-2.0"), licence: .apache2,
+                streaming: false, symbol: "globe",
+                variantLabel: "2B", variantDetail: "More accurate")
+        case .cohereNano:
+            info(for: .cohere).variant(
+                .cohereNano, name: "Cohere Transcribe Nano", label: "Nano", detail: "Smaller and faster, same languages",
+                port: 10066, model: .hub(repo: "CohereLabs/cohere-transcribe-2.0-nano"),
+                tagline: "Multilingual recognition, smaller model")
         }
     }
 }
