@@ -65,10 +65,14 @@ def _parse(text: str, name: str) -> tuple[frozenset[str], dict[str, str | None],
     would otherwise drop out of the set)."""
     codes = re.findall(r'^CODE_[A-Z_]+ = "(\w+)"$', text, re.MULTILINE)
     assert len(codes) == len(re.findall(r"^CODE_", text, re.MULTILINE)), f"{name}: unparsed CODE_"
-    constants = dict(re.findall(r'^(DEFAULT_[A-Z_]+_MODEL) = "([^"]+)"$', text, re.MULTILINE))
+    # A pinned model is a ``DEFAULT_<BACKEND>_MODEL`` or, for a non-default variant (Cohere Nano),
+    # any ``<NAME>_MODEL`` constant.
+    constants = dict(re.findall(r'^([A-Z_]+_MODEL) = "([^"]+)"$', text, re.MULTILINE))
     pins_body = text.split("PINNED_REVISIONS: dict[str, str] = {\n", 1)[1].split("\n}\n", 1)[0]
-    pins = re.findall(r'^    (DEFAULT_[A-Z_]+_MODEL): "([0-9a-f]{40})",$', pins_body, re.MULTILINE)
-    entries = [line for line in pins_body.splitlines() if line.strip()]
+    pins = re.findall(r'^    ([A-Z_]+_MODEL): "([0-9a-f]{40})",$', pins_body, re.MULTILINE)
+    entries = [
+        line for line in pins_body.splitlines() if line.strip() and not line.strip().startswith("#")
+    ]
     assert len(pins) == len(entries), f"{name}: unparsed PINNED_REVISIONS entries {entries}"
     pinned = {constants[constant]: sha for constant, sha in pins}
     body = text.split("BACKENDS: dict", 1)[1].split("\n}\n", 1)[0]
