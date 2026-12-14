@@ -29,6 +29,10 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ## [Unreleased]
 
+### Added
+
+- The gear menu shows the app version and build (for example `Version 0.4.2 (475)`).
+
 ### Changed
 
 - Group the TTS wheel manifest and the TTS and STT constraints under `server-pins/`.

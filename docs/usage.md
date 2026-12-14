@@ -84,6 +84,8 @@ then **Start**. Right-click a running service to copy its URL or Pipecat snippet
 
 ## Restore and Quit
 
+- **App version**: the gear menu ends with the running version and build, for example `Version 0.4.2 (475)`
+  (`Development build` for a `swift run` binary).
 - **Restore on launch**: the app remembers which services you had running and starts
   them again at the next launch, after the launch check finishes, once per process.
   The **Restore running services on launch** preference (`restoreOnLaunch`) is on by default; the toggle is in the panel's gear menu beside Open at Login.
