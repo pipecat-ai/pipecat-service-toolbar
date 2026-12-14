@@ -29,7 +29,7 @@ enum HelloFixtures {
     // (rates are placeholders: nothing asserts them)
     /// `name` is the backend's static `backend_name`; `model` is what its `model`
     /// attribute holds: the default repo, or the raw `--model` argument (Phonon aliases,
-    /// `phonon.py:455`). Whisper variants all report `mlx` (plan, STT 0.6.0 `backend.name`).
+    /// `phonon.py:455`). Whisper variants all report `mlx` (plan, STT `backend.name`).
     static let synthesized: [Reported] = [
         Reported(service: .tone, name: "tone", model: nil, rate: 24000),
         Reported(service: .kokoro, name: "kokoro", model: "mlx-community/Kokoro-82M-bf16", rate: 24000),
@@ -59,6 +59,9 @@ enum HelloFixtures {
             rate: 16000),
         // `backend.model` is the spec verbatim (`MoonshineBackend.model`, default `DEFAULT_MOONSHINE_MODEL`, STT 0.6.0).
         Reported(service: .moonshine, name: "moonshine", model: "medium-streaming@en", rate: 16000),
+        // `backend.model` is the Hub repo id (`CohereBackend.model`, STT 0.7.0); Nano is `--model` of the same backend.
+        Reported(service: .cohere, name: "cohere", model: "CohereLabs/cohere-transcribe-2.0", rate: 16000),
+        Reported(service: .cohereNano, name: "cohere", model: "CohereLabs/cohere-transcribe-2.0-nano", rate: 16000),
     ]
 
     static func reported(_ service: Service) -> Reported {
