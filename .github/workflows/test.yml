@@ -49,7 +49,8 @@ jobs:
           uv run --no-sync --python 3.12 python scripts/check_tts_fixtures.py \
             --server-checkout "$checkout"
   macos-app:
-    runs-on: macos-15
+    # Temporary: the macos-15 (arm64) pool was out of capacity on 2026-12-14; revert to macos-15 after.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
