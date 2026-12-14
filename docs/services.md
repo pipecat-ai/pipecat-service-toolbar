@@ -44,10 +44,16 @@ for running both.
 Commit-oriented: the server buffers a turn's audio and returns one transcript at end of
 speech, so there are no interim results. It accepts 14 languages (`ar de el en es fr it ja ko
 nl pl pt vi zh`); the client sets the language per session, and a blank or `auto` value
-detects it. Any other code fails that session's decode. The server returns no detected
-language, and Cohere recommends an explicit language for clips under 4 s. The toolbar has no
-language setting of its own. `PIPECAT_STT_COHERE_TRANSCRIPT_MODE` (`clean`, the default,
-drops fillers such as "um"; `verbatim` keeps them) is read by the server only.
+detects it. The server matches the value case-insensitively and cuts a region tag (`EN` is
+`en`, `pt-BR` is `pt`); any other code fails that decode with `backend_error`, and the
+session stays open. The language is a hint: a wrong one can still decode correctly. The server
+returns no detected language, and Cohere recommends an explicit language for clips under 4 s.
+The toolbar has no language setting of its own.
+
+The toolbar starts the server itself and does not forward `PIPECAT_STT_COHERE_TRANSCRIPT_MODE`,
+so its Cohere always runs in the default `clean` mode, which drops fillers such as "um".
+`verbatim` is available only on a LaunchAgent started from the server repository (`just stt-install
+cohere` with the variable exported); see [Servers you didn't start](usage.md#servers-you-didnt-start).
 
 ## How it works
 
