@@ -25,23 +25,26 @@
     }
   },
   "stt": {
-    "version": "0.6.0",
+    "version": "0.7.0",
     "repository": "https://github.com/vr000m/pipecat-local-stt-server",
     "fixtures": {
+      "server-pins/stt/constraints/stt-cohere.txt": {
+        "sha256": "c504f3e0eafcdab79270258661ce83e83b3e8992af05414bbd68a373c6b9425c"
+      },
       "server-pins/stt/constraints/stt-kyutai.txt": {
-        "sha256": "c284a41ae0ef16a0b578f303635d147dcc56f2c5c3d86f2aa9730a1b4e309228"
+        "sha256": "eaa33bdc3044710d7426d163e32fd9f8df2d29a08f5465cedf9ab3f7e8874b7f"
       },
       "server-pins/stt/constraints/stt-moonshine.txt": {
-        "sha256": "de1ab19b21278d84d6df51861f4091ef8552dba23caf5d1cb228745f9034f0d6"
+        "sha256": "6ad30ed6096b10bbcaf85e970fb5813486de0a95705d9f985ee16d776bab1e37"
       },
       "server-pins/stt/constraints/stt-nemotron.txt": {
-        "sha256": "3a0abc3430a03bc907adee5f5d746405ded4e0c6a36acdee9700523c17ed87bd"
+        "sha256": "f86ec451e1392fb1c1cb47c66f46e315d54436f6eb319122cda5f6f634a88f98"
       },
       "server-pins/stt/constraints/stt-parakeet.txt": {
-        "sha256": "07f522316347a732eba19552a5ea27c609c9d9c3954f84be77e18479a2da4fb6"
+        "sha256": "e099faf40460141f780c8c5bbc904355207cdc1179ca1829f51737ecdc251b3b"
       },
       "server-pins/stt/constraints/stt-whisper.txt": {
-        "sha256": "0fe65d812b6c882451af453959f9e7625d62da3c107e028e80e1a89273f78843"
+        "sha256": "275b1d1a0ccc53636651809460e56b64edee694d85ea64d2584504daa96cc8c9"
       },
       "python_tests/fixtures/stt_prefetch_check_lines.jsonl": {
         "sha256": "56f8796452b05219be9e8aba01ec359f24f6c295f55df9c0ef3a487bef294277"
@@ -55,8 +58,8 @@
       "python_tests/fixtures/stt_prefetch_fetch_moonshine_lines.jsonl": {
         "sha256": "a023d7b01463c4531ecf348c6944425b2a395bec38fbe1bebb9f36c032784f06"
       },
-      "python_tests/fixtures/stt_server_0.6.0_source.txt": {
-        "sha256": "dff97bc110566a4e4e6472baff34741bdfc08c5c5fe702d0365d41152e3fb61b"
+      "python_tests/fixtures/stt_server_0.7.0_source.txt": {
+        "sha256": "2ac31fe9848c5685843da9daeb25edc35c885bd6c887c614d0cfe7f4191d982c"
       },
       "python_tests/fixtures/stt_supervised_lines.jsonl": {
         "sha256": "26272a5db554cfd321ae7926c8c1f8784487cfeefd63ec46f39510f2f88a33a0"

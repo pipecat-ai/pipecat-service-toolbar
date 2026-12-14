@@ -41,7 +41,7 @@ See [build and signing details](docs/development.md#build-and-test).
 
 The defaults are **Kokoro TTS** on port **8765** and **Apple Speech STT** on
 port **9465**. The catalog also includes Phonon, Pocket TTS, Qwen3, Voxtral, Dia,
-Fish S2 Pro, Whisper, Kyutai STT, Parakeet, Nemotron, Moonshine, and a test tone.
+Fish S2 Pro, Whisper, Kyutai STT, Parakeet, Nemotron, Moonshine, Cohere Transcribe, and a test tone.
 Model variants have separate ports and can run side by side.
 
 See [services and models](docs/services.md) for the full port map, model IDs,
@@ -78,7 +78,7 @@ The TTS adapter takes explicit endpoint arguments; environment variables alone
 do not configure it. To use `TTS_WS_HOST`/`TTS_WS_PORT`, resolve and pass them as
 shown in [Endpoints and authentication](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/docs/clients.md#endpoints-and-authentication).
 For STT setup, consult the
-[STT client and Pipecat integration guide](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.6.0/docs/integration.md#pipecat-integration).
+[STT client and Pipecat integration guide](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.0/docs/integration.md#pipecat-integration).
 
 ## Documentation
 

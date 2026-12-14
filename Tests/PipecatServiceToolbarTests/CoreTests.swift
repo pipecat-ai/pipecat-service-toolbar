@@ -29,11 +29,11 @@ import Testing
             .tone: 8665, .kokoro: 8765, .voxtralTTS: 8865, .pocketTTS: 8965,
             .dia: 9065, .qwen3TTS: 9165, .fishTTS: 9265, .phonon: 9365,
             .appleSpeech: 9465, .whisper: 9565, .kyutai: 9665,
-            .parakeet: 9765, .nemotron: 9865, .moonshine: 9965,
+            .parakeet: 9765, .nemotron: 9865, .moonshine: 9965, .cohere: 10065,
             // Variants: the family's port + 1, 2, ...
             .phononQ8: 9366, .phononQ4: 9367,
             .whisperLargeV3: 9566, .whisperMedium: 9567, .whisperSmall: 9568, .whisperBase: 9569, .whisperTiny: 9570,
-            .kyutai2B: 9666,
+            .kyutai2B: 9666, .cohereNano: 10066,
         ]
         for service in Service.allCases {
             #expect(service.info.port == expected[service], "\(service)")
@@ -46,7 +46,7 @@ import Testing
         #expect(families.map(\.rawValue).sorted() == [
             "dia", "fish_tts", "kokoro", "phonon", "pocket_tts", "qwen3_tts", "tone", "voxtral_tts",
         ])
-        #expect(ServiceCatalog.services(of: .stt).filter { $0.family == $0 } == [.appleSpeech, .whisper, .kyutai, .parakeet, .nemotron, .moonshine])
+        #expect(ServiceCatalog.services(of: .stt).filter { $0.family == $0 } == [.appleSpeech, .whisper, .kyutai, .parakeet, .nemotron, .moonshine, .cohere])
     }
 
     @Test func runtimes() {
@@ -97,8 +97,8 @@ import Testing
             return
         }
         #expect(pEngine == "parakeet" && nEngine == "nemotron")
-        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.6.0"))
-        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.6.0"))
+        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.7.0"))
+        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.7.0"))
         let root = FileManager.default.temporaryDirectory.appending(path: "toolbar-envs-\(UUID().uuidString.prefix(8))")
         let paths = AppPaths(
             supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"),
@@ -108,10 +108,10 @@ import Testing
     }
 
     @Test func everySTTEnvironmentPinsTheSameServerRelease() {
-        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.6.0")
+        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.7.0")
         for service in ServiceCatalog.services(of: .stt) {
             guard case .sttHelper(_, let reqs) = service.info.runtime else { continue }
-            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.6.0") }, "\(service)")
+            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.7.0") }, "\(service)")
         }
     }
 

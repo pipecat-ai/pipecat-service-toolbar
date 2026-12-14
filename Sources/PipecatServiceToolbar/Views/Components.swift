@@ -20,6 +20,7 @@ extension Service {
         case .nemotron: .brown
         // A custom olive: the system colours are taken, and red reads as destructive or an error.
         case .moonshine: Color(red: 0.55, green: 0.65, blue: 0.2)
+        case .cohere, .cohereNano: Color(red: 0.7, green: 0.35, blue: 0.65)
         }
     }
 }

@@ -11,6 +11,7 @@
 | Kyutai STT | STT | 9665 | `kyutai/stt-1b-en_fr-mlx` | CC-BY-4.0 |
 | Parakeet | STT | 9765 | `mlx-community/parakeet-tdt-0.6b-v3` | CC-BY-4.0 |
 | Nemotron | STT | 9865 | `mlx-community/nemotron-3.5-asr-streaming-0.6b` | Custom licence (`license:other`) |
+| Cohere Transcribe | STT | 10065 | `CohereLabs/cohere-transcribe-2.0` (2B): multilingual, 14 languages | Apache-2.0 |
 | Moonshine | STT | 9965 | English only: model spec `medium-streaming@en` (downloaded by the backend from `download.moonshine.ai`, not the Hub) | MIT |
 | **Kokoro** (default TTS) | TTS | 8765 | `mlx-community/Kokoro-82M-bf16` | Apache-2.0 |
 | Phonon | TTS | 9365 | `gradium/phonon-31m-en` | Apache-2.0 |
@@ -30,12 +31,29 @@ can run side by side. Variants share their family's Python environment.
 | Phonon 8-bit, 4-bit | 9366, 9367 | `phonon-q8`, `phonon-q4` (converted from Phonon's weights) |
 | Whisper Large v3, Medium, Small, Base, Tiny | 9566–9570 | `mlx-community/whisper-{large-v3,medium,small,base,tiny}-mlx` |
 | Kyutai STT 2.6B (English) | 9666 | `kyutai/stt-2.6b-en-mlx` |
+| Cohere Transcribe Nano (450M) | 10066 | `CohereLabs/cohere-transcribe-2.0-nano` |
 
 TTS services speak the [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/docs/protocol.md) (`tts_server`). STT services speak the
-[STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.6.0/docs/protocol.md) (`stt_server`).
+[STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.0/docs/protocol.md) (`stt_server`).
 Any client of either works unchanged. The ports match the launchd agents the server repositories install
 (`just tts-install` and `just stt-*`, run there, not in this checkout); see [Servers you didn't start](usage.md#servers-you-didnt-start)
 for running both.
+
+### Cohere Transcribe
+
+Commit-oriented: the server buffers a turn's audio and returns one transcript at end of
+speech, so there are no interim results. It accepts 14 languages (`ar de el en es fr it ja ko
+nl pl pt vi zh`); the client sets the language per session, and a blank or `auto` value
+detects it. The server matches the value case-insensitively and cuts a region tag (`EN` is
+`en`, `pt-BR` is `pt`); any other code fails that decode with `backend_error`, and the
+session stays open. The language is a hint: a wrong one can still decode correctly. The server
+returns no detected language, and Cohere recommends an explicit language for clips under 4 s.
+The toolbar has no language setting of its own.
+
+The toolbar starts the server itself and does not forward `PIPECAT_STT_COHERE_TRANSCRIPT_MODE`,
+so its Cohere always runs in the default `clean` mode, which drops fillers such as "um".
+`verbatim` is available only on a LaunchAgent started from the server repository (`just stt-install
+cohere` with the variable exported); see [Servers you didn't start](usage.md#servers-you-didnt-start).
 
 ## How it works
 
@@ -43,13 +61,13 @@ for running both.
   pinned to `Contents/Resources/wheels/constraints.txt` in the app bundle, then
   `python -m tts_server prefetch` and `serve --supervised`. The build copies the pins from
   `server-pins/tts/constraints.txt` in the checkout.
-- **Whisper, Kyutai, Parakeet, Nemotron, Moonshine**: PyPI packages hash-pinned to the last
+- **Whisper, Kyutai, Parakeet, Nemotron, Moonshine, Cohere**: PyPI packages hash-pinned to the last
   transitive dependency with `uv pip install --require-hashes`. The build copies each
   `stt-<engine>.txt` from `server-pins/stt/constraints/` in the checkout to
   `Contents/Resources/constraints/` in the app bundle. A bundled app refuses the install
   when the engine's file is missing. The upstream CLI runs the service
-  (`python -m stt_server prefetch` and `serve --supervised`). The four default STT models (Whisper large-v3-turbo,
-  Kyutai 1B, Parakeet, Nemotron) are pinned to a recorded Hub commit by upstream 0.6.0
+  (`python -m stt_server prefetch` and `serve --supervised`). The default STT models (Whisper large-v3-turbo,
+  Kyutai 1B, Parakeet, Nemotron, Cohere 2B) and Cohere Nano are pinned to a recorded Hub commit by upstream 0.7.0
   itself (`PINNED_REVISIONS`; `prefetch --json` reports the `revision`). The app passes
   no revision flag (there is none), only `--model <repo>`: a model other than a pinned
   default (the other Whisper sizes, Kyutai 2.6B) follows the repo's `main`. Moonshine is

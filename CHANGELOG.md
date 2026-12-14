@@ -29,8 +29,16 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ## [Unreleased]
 
+### Added
+
+- Cohere Transcribe (2B, and a Nano 450M variant) as a speech-to-text service on ports 10065 and
+  10066. It is multilingual (14 languages), commit-oriented (no interim results) and Apache-2.0.
+
 ### Changed
 
+- STT server pin moves from 0.6.0 to 0.7.0. Existing STT environments refresh their packages the next
+  time they start; models stay cached. 0.7.0 also fixes Parakeet failing every decode under the
+  supervised server.
 - Group the TTS wheel manifest and the TTS and STT constraints under `server-pins/`.
   Source builds still accept overrides pointing at the pins' previous checkout paths.
 
