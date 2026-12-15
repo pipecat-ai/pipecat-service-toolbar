@@ -154,3 +154,8 @@ what is installed today (the shipped baseline, its STT rows moved to the current
 the current pins. Change it only when that refresh is intended: replace the affected rows with
 the fingerprints the new build writes (never add rows beside the old ones, which would then
 fail) and say in the changelog that existing environments will refresh.
+
+While a refresh replaces an environment's packages its marker holds the placeholder fingerprint
+`refreshing` (see "Fingerprints" in `docs/architecture.md`), so a refresh cut short reads as outdated
+to every build, older ones included. The placeholder never belongs in the fixture above: it is
+transient, and every fixture row must be ready.

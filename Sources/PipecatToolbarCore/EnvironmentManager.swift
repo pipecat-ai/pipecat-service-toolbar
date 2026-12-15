@@ -491,6 +491,11 @@ public actor EnvironmentManager {
             if case .sttHelper = info.runtime { args.append("--require-hashes") }
         }
         args += specs
+        do {
+            try markRefreshing(backend)
+        } catch {
+            throw InstallError(stage: .packages, message: error.localizedDescription, logTail: [])
+        }
         try await step(backend, .packages, emit: emit) {
             Subprocess(.init(executable: self.tools.uv, arguments: args, environment: env, currentDirectory: workingDir))
         }
@@ -502,6 +507,23 @@ public actor EnvironmentManager {
             service: backend.rawValue, fingerprint: tools.fingerprint(for: info),
             python: pythonVersion, createdAt: Date()
         ).write(paths.marker(backend))
+    }
+
+    /// What an environment's marker holds while its packages are being replaced. It matches no
+    /// real fingerprint (a wheel name or pinned requirements), so every Toolbar build, including
+    /// the ones before this marker existed, reads the environment as outdated and reinstalls it.
+    static let refreshingFingerprint = "refreshing"
+
+    /// Invalidates an existing environment's marker before its packages change. The marker is
+    /// rewritten only after the install and the version probe, so an interruption in between
+    /// (a quit, a crash, a power loss) would otherwise leave the old fingerprint on an
+    /// environment that is already half-modified, and an older Toolbar build would trust it.
+    /// The service, Python version and creation date stay, since the pre-variant marker names
+    /// the environment's builder. A new environment has no marker yet and needs nothing.
+    private func markRefreshing(_ backend: Service) throws {
+        guard var marker = EnvironmentMarker.read(paths.marker(backend)) else { return }
+        marker.fingerprint = Self.refreshingFingerprint
+        try marker.write(paths.marker(backend))
     }
 
     /// Runs one uv step; a non-zero exit becomes an `InstallError` with the log tail.
