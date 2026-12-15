@@ -307,7 +307,22 @@ git switch --detach <version-bump commit> && just app-dmg && git switch main
 cd dist/dmg && gh release create v<version> Pipecat-Service-Toolbar-<version>-b<build>.dmg \
   Pipecat-Service-Toolbar-<version>-b<build>.dmg.sha256 --target <version-bump commit> --draft \
   --title "Pipecat Service Toolbar <version>" --notes-file <the version's CHANGELOG.md section>
-gh release edit v<version> --draft=false   # publish only after checking the draft's assets
+```
+
+If `gh release create` fails, stop. An interrupted earlier attempt can leave a draft for the same tag
+(`gh release list` shows it); inspect or delete that draft, and never publish it unchecked. Once the
+create succeeds, check the draft in a separate step: it must still be a draft, hold exactly the `.dmg` and the
+`.sha256` (both `uploaded`), and target the commit you built.
+
+```bash
+gh api repos/pipecat-ai/pipecat-service-toolbar/releases \
+  --jq '.[] | select(.tag_name == "v<version>") | {draft, target_commitish, assets: [.assets[] | {name, state}]}'
+```
+
+Publish only when that output is right:
+
+```bash
+gh release edit v<version> --draft=false
 ```
 
 Create the release as a draft with the files attached, and publish it only after the draft looks right.
