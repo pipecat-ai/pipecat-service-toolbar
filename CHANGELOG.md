@@ -17,6 +17,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 | App version | Shipped as | Date |
 |---|---|---|
+| 0.5.0 | Cohere Transcribe, STT 0.7.0 and the version in the gear menu (build 476) | 2026-12-14 |
 | 0.4.2 | First Developer ID signed and notarized build (build 475) | 2026-11-23 |
 | 0.4.1 | New numbering; first build from this repository (build 474) | 2026-11-17 |
 | 0.4.0 | 0.9.1 (build 468) | 2026-11-16 |
@@ -28,6 +29,8 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 | 0.1.0 | 0.7.0 (first release) | 2026-10-25 |
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-14
 
 ### Added
 
