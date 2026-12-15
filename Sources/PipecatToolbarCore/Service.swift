@@ -125,7 +125,8 @@ public enum ModelSource: Equatable, Sendable {
     /// Nothing to download (tone, Apple Speech).
     case none
     /// Weights in the shared Hugging Face cache. `alias` is the backend's `--model` alias for
-    /// this repo (Phonon's `phonon-q8` / `phonon-q4`), which the server also reports as its model.
+    /// this repo (Phonon's `phonon-q8` / `phonon-q4` / `phonon-8m` / `phonon-15m` / `phonon-9v`), which the
+    /// server also reports as its model.
     case hub(repo: String, alias: String? = nil)
     /// Weights the backend fetches itself, outside the Hugging Face cache, named by a backend
     /// model spec (Moonshine's `medium-streaming@en`).
@@ -234,7 +235,7 @@ public struct ServiceInfo: Sendable, Equatable {
     }
     /// The LaunchAgent a `just` recipe installs for this family's default entry, if any:
     /// `pipecat.tts-server.<backend>` for every TTS backend (tone included) and
-    /// `pipecat.stt-server[.<engine>]` for the STT families. Variants (Phonon q8/q4,
+    /// `pipecat.stt-server[.<engine>]` for the STT families. Variants (Phonon q8/q4/8M/15M/9V,
     /// Whisper sizes, Kyutai 2.6B, Cohere Nano) and Apple Speech have none.
     public var launchdLabel: String? {
         switch kind {

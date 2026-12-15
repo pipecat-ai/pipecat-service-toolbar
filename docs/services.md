@@ -37,7 +37,9 @@ can run side by side. Variants share their family's Python environment.
 
 The small Phonon models (8M, 15M, 9 voices) are gated on Hugging Face. Accept each model's terms on its
 model page with the account whose token you use, then run `hf auth login` (or launch the app with
-`HF_TOKEN` set); without that the download fails with the Hub's gated-repository error. 8M and 15M
+`HF_TOKEN` set); without that the download fails with the Hub's gated-repository error. Starting the
+service needs the same credential (the server fails its start with a gated-repository hint otherwise):
+`hf auth login` is stored, whereas `HF_TOKEN` reaches the app only when it is launched from a shell that exports it. 8M and 15M
 are CC-BY-NC-4.0 (non-commercial); the 9-voice repository declares no licence, so check with its
 publisher before commercial use. The install also builds a small compatibility view of the downloaded weights, with no progress
 shown (a few seconds for 9 voices); if that build fails, `serve` builds it at first start instead.

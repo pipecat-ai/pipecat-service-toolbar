@@ -110,7 +110,7 @@ a quit, Cancel or crash cut short reads as outdated too.
 ### Variants
 
 A family can list several weights variants (Phonon full precision, 8-bit and
-4-bit; Whisper Turbo to Tiny; Kyutai 1B and 2.6B). Each is a `Service` case with
+4-bit, and the gated 8M, 15M and 9-voice models; Whisper Turbo to Tiny; Kyutai 1B and 2.6B). Each is a `Service` case with
 its own port (the family's port + 1, 2, ...), log and state, so siblings run side
 by side. They share the family's venv (`envs/<family>`) and server backend; a
 variant only adds `--model` (`phonon-q8`, a Whisper repo) to `prefetch` and
@@ -121,8 +121,8 @@ sibling's install or Cancel changes its marker, so its builder stays installed.
 Installing a
 second variant downloads only its weights. Installs and removals on one family
 are serialized. Deleting a variant keeps the files an installed sibling still
-uses (Phonon's variants share one Hugging Face repo; the 8-bit and 4-bit
-conversions are their own), and the venv goes with the last variant; a
+uses (Phonon's full precision, 8-bit and 4-bit share one Hugging Face repo and the 8-bit and 4-bit
+conversions are their own; the 8M, 15M and 9-voice models each have a repo of their own), and the venv goes with the last variant; a
 `.backendManaged` service keeps its weights (see [Model source](#model-source)). In Add
 Models, a family's uninstalled variants share one row that expands to list them;
 once installed, each is an ordinary row.
@@ -609,8 +609,8 @@ leaves it running).
   installed variant; otherwise only the variant's `.variants/<service>` record.
 - What Delete Everything deletes: every repo the variant's offline check names
   (cached or partial) plus its model repo and derived weights, minus anything an
-  installed sibling's check names (Phonon's variants share the model and voices
-  repos). A sibling whose check gives no answer (it failed, or quit stopped it)
+  installed sibling's check names (Phonon's full precision, 8-bit and 4-bit share the model and
+  voices repos). A sibling whose check gives no answer (it failed, or quit stopped it)
   keeps every candidate folder. Only folders inside the model roots are
   deleted.
 - Leftovers are reported, never silent: a folder kept for an unanswered

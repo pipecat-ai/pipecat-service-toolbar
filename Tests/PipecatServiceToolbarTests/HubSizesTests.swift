@@ -39,6 +39,16 @@ import Testing
         #expect(HubSizes.size(fromTreeJSON: data, files: .allButDocs) == 6_020)
     }
 
+    /// A Phonon repo with no `phononRevisions` entry would be sized at `main`, not the server's pin.
+    @Test func everyPhononRepoHasAPinnedRevision() {
+        let phonon = Service.phonon.variants
+        #expect(phonon.count > 1)
+        for service in phonon {
+            let revision = ServiceCatalog.snapshots(for: service).first?.revision
+            #expect(revision?.count == 40, "\(service) is sized at main")
+        }
+    }
+
     /// The pinned revision is what gets sized, not `main`.
     @Test func treeURLUsesThePin() {
         let phonon = ServiceCatalog.snapshots(for: .phononQ8)
