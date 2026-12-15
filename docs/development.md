@@ -305,9 +305,17 @@ submission IDs, and this repository is public.
 ```bash
 git switch --detach <version-bump commit> && just app-dmg && git switch main
 cd dist/dmg && gh release create v<version> Pipecat-Service-Toolbar-<version>-b<build>.dmg \
-  Pipecat-Service-Toolbar-<version>-b<build>.dmg.sha256 --target <version-bump commit> \
+  Pipecat-Service-Toolbar-<version>-b<build>.dmg.sha256 --target <version-bump commit> --draft \
   --title "Pipecat Service Toolbar <version>" --notes-file <the version's CHANGELOG.md section>
+gh release edit v<version> --draft=false   # publish only after checking the draft's assets
 ```
+
+Create the release as a draft with the files attached, and publish it only after the draft looks right.
+This repository can have GitHub's immutable releases on (`gh api repos/pipecat-ai/pipecat-service-toolbar/immutable-releases`
+shows `enabled`). Then a published release cannot gain or lose assets, and its tag name is reserved for good: it
+cannot be reused for a release even after the release is deleted, and turning the setting off does not lift
+that. Never publish first and attach the DMG afterwards. `/skein:release` publishes without assets, so do not use it
+for an app release; use the commands above. 0.5.0 was lost this way and shipped as `v0.5.0-b476`.
 
 Afterwards download the asset, check it against the `.sha256`, and confirm `gh release view v<version>` shows
 the tag on the commit you built.
