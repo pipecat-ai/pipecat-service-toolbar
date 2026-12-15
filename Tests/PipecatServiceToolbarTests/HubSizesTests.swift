@@ -53,7 +53,11 @@ import Testing
     @Test func treeURLUsesThePin() {
         let phonon = ServiceCatalog.snapshots(for: .phononQ8)
         #expect(phonon.count == 1)
-        #expect(HubSizes.treeURL(phonon[0])?.absoluteString.contains("/tree/52433c46975bfa13144c56204c9f4ee1c5b148aa?") == true)
+        // The table is the one place the pin lives; the server-side value is checked by
+        // python_tests/test_macos_catalog_drift.py, so this test does not restate it.
+        let pin = ServiceCatalog.phononRevisions["gradium/phonon-31m-en"]
+        #expect(pin?.count == 40 && phonon[0].revision == pin)
+        #expect(pin.map { HubSizes.treeURL(phonon[0])?.absoluteString.contains("/tree/\($0)?") == true } == true)
         // Each gated small Phonon is sized at its own repo and pin, not the 31M's.
         let small: [(Service, String)] = [
             (.phonon8M, "gradium/phonon-c39ba90f.50"),
