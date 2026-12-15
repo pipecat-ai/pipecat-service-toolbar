@@ -25,6 +25,9 @@ public enum Service: String, CaseIterable, Identifiable, Sendable, Codable {
     case phonon
     case phononQ8 = "phonon_q8"
     case phononQ4 = "phonon_q4"
+    case phonon8M = "phonon_8m"
+    case phonon15M = "phonon_15m"
+    case phonon9V = "phonon_9v"
     case pocketTTS = "pocket_tts"
     case qwen3TTS = "qwen3_tts"
     case voxtralTTS = "voxtral_tts"
@@ -53,7 +56,7 @@ public enum Service: String, CaseIterable, Identifiable, Sendable, Codable {
     /// The family default whose environment and server backend this service uses.
     public var family: Service {
         switch self {
-        case .phononQ8, .phononQ4: .phonon
+        case .phononQ8, .phononQ4, .phonon8M, .phonon15M, .phonon9V: .phonon
         case .whisperLargeV3, .whisperMedium, .whisperSmall, .whisperBase, .whisperTiny: .whisper
         case .kyutai2B: .kyutai
         case .cohereNano: .cohere
@@ -83,7 +86,7 @@ public enum ServiceRuntime: Sendable, Equatable {
 
 /// The licence the model weights are published under (no weights are bundled).
 public enum WeightsLicence: Sendable, Equatable {
-    case none, system, apache2, mit, ccBy4, ccByNC, researchOnly, other
+    case none, system, apache2, mit, ccBy4, ccByNC, researchOnly, other, undeclared
 
     public var label: String {
         switch self {
@@ -95,11 +98,12 @@ public enum WeightsLicence: Sendable, Equatable {
         case .ccByNC: "CC-BY-NC"
         case .researchOnly: "Research only"
         case .other: "Custom licence"
+        case .undeclared: "No licence declared"
         }
     }
 
     /// True when commercial use is not granted.
-    public var isRestrictive: Bool { self == .ccByNC || self == .researchOnly }
+    public var isRestrictive: Bool { self == .ccByNC || self == .researchOnly || self == .undeclared }
 
     public var detail: String {
         switch self {
@@ -110,6 +114,7 @@ public enum WeightsLicence: Sendable, Equatable {
         case .ccByNC: "Non-commercial use only."
         case .researchOnly: "Fish Audio Research License: non-commercial; commercial use needs a separate agreement."
         case .other: "Published under a custom licence; read the model card before commercial use."
+        case .undeclared: "The model card declares no licence, so commercial use is not granted; check with the publisher."
         }
     }
 }
@@ -289,11 +294,11 @@ public struct ServiceInfo: Sendable, Equatable {
     /// environment, its own port and model.
     func variant(
         _ service: Service, name: String, label: String, detail: String, port: Int,
-        model: ModelSource, tagline: String? = nil
+        model: ModelSource, tagline: String? = nil, licence: WeightsLicence? = nil
     ) -> ServiceInfo {
         ServiceInfo(
             service: service, kind: kind, expectedBackendName: expectedBackendName, displayName: name, tagline: tagline ?? self.tagline, runtime: runtime,
-            port: port, model: model, licence: licence, streaming: streaming,
+            port: port, model: model, licence: licence ?? self.licence, streaming: streaming,
             symbol: symbol, variantLabel: label, variantDetail: detail)
     }
 }
@@ -302,7 +307,7 @@ public enum ServiceCatalog {
     public static let host = "127.0.0.1"
 
     /// Pins for the STT engines' environments (verified together).
-    public static let sttServerRequirement = "pipecat-local-stt-server==0.7.0"
+    public static let sttServerRequirement = "pipecat-local-stt-server==0.7.1"
 
     public static let all: [ServiceInfo] = Service.allCases.map(info(for:))
 
@@ -324,6 +329,16 @@ public enum ServiceCatalog {
         "CohereLabs/cohere-transcribe-2.0-nano": "bb5db01cc62986c11ea68c7e141ca95a262cc35b",
     ]
 
+    /// The Hub commit `tts_server.backends.phonon` pins each Phonon repo to (`_REVISION_PINS`),
+    /// which `prefetch` fetches. `python_tests/test_macos_catalog_drift.py` compares the snapshot
+    /// table, so a moved pin fails there.
+    public static let phononRevisions: [String: String] = [
+        "gradium/phonon-31m-en": "52433c46975bfa13144c56204c9f4ee1c5b148aa",
+        "gradium/phonon-c39ba90f.50": "eb5811895c01f5e0bbefe8ab8b01b8a890bda080",
+        "gradium/phonon-e73abf82.50": "d7791b6ff30a3bf848020aeaa6d423e969fd55e5",
+        "gradium/phonon-hda192pw.15": "4153a7aa1f84529ad779a4fdd4debd00aa11d3ba",
+    ]
+
     /// Every Hugging Face snapshot the install's model step downloads for `service`:
     /// TTS mirrors `prefetch_specs(model)` in the backend module (run with the app's
     /// `--model`, no `PIPECAT_TTS_PHONON_VOICES`), STT the upstream `python -m stt_server prefetch --backend <b> --model <repo>`
@@ -334,7 +349,7 @@ public enum ServiceCatalog {
         guard let repo = info(for: service).hubRepo else { return [] }
         switch service.family {
         case .phonon:
-            return [HubSnapshot(repo: repo, revision: "52433c46975bfa13144c56204c9f4ee1c5b148aa")]
+            return [HubSnapshot(repo: repo, revision: phononRevisions[repo])]
         case .pocketTTS:
             return [
                 HubSnapshot(repo: repo),
@@ -399,6 +414,23 @@ public enum ServiceCatalog {
             info(for: .phonon).variant(
                 .phononQ4, name: "Phonon 4-bit", label: "4-bit", detail: "Smallest, some quality loss",
                 port: 9367, model: .hub(repo: "gradium/phonon-31m-en", alias: "phonon-q4"))
+        // The small checkpoints are gated on the Hub (accept the terms, then `hf auth login` or
+        // `HF_TOKEN`), full precision only, and advertise one voice (9V: nine named ones).
+        case .phonon8M:
+            info(for: .phonon).variant(
+                .phonon8M, name: "Phonon 8M", label: "8M", detail: "Smaller model; gated on Hugging Face",
+                port: 9368, model: .hub(repo: "gradium/phonon-c39ba90f.50", alias: "phonon-8m"),
+                tagline: "Smaller Phonon model, gated", licence: .ccByNC)
+        case .phonon15M:
+            info(for: .phonon).variant(
+                .phonon15M, name: "Phonon 15M", label: "15M", detail: "Smaller model; gated on Hugging Face",
+                port: 9369, model: .hub(repo: "gradium/phonon-e73abf82.50", alias: "phonon-15m"),
+                tagline: "Smaller Phonon model, gated", licence: .ccByNC)
+        case .phonon9V:
+            info(for: .phonon).variant(
+                .phonon9V, name: "Phonon 9 voices", label: "9 voices", detail: "Nine named voices; gated on Hugging Face",
+                port: 9370, model: .hub(repo: "gradium/phonon-hda192pw.15", alias: "phonon-9v"),
+                tagline: "Phonon with nine named voices, gated", licence: .undeclared)
         case .pocketTTS:
             ServiceInfo(
                 service: .pocketTTS, kind: .tts, expectedBackendName: "pocket_tts", displayName: "Pocket TTS", tagline: "Kyutai's small streaming model",
@@ -436,7 +468,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .whisper, kind: .stt, expectedBackendName: "mlx", displayName: "Whisper", tagline: "OpenAI's speech recognition on MLX",
                 runtime: .sttHelper(
-                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.7.0", "mlx-whisper==0.4.3"]),
+                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.7.1", "mlx-whisper==0.4.3"]),
                 port: 9565, model: .hub(repo: "mlx-community/whisper-large-v3-turbo"), licence: .mit,
                 streaming: false, symbol: "waveform.and.mic",
                 variantLabel: "Large v3 Turbo", variantDetail: "Fast and accurate")
@@ -475,14 +507,14 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .parakeet, kind: .stt, expectedBackendName: "parakeet", displayName: "Parakeet",
                 tagline: "NVIDIA's fast multilingual recognition",
-                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.7.0"]),
+                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.7.1"]),
                 port: 9765, model: .hub(repo: "mlx-community/parakeet-tdt-0.6b-v3"), licence: .ccBy4,
                 streaming: false, symbol: "hare")
         case .nemotron:
             ServiceInfo(
                 service: .nemotron, kind: .stt, expectedBackendName: "nemotron", displayName: "Nemotron",
                 tagline: "NVIDIA's multilingual speech recognition model",
-                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.7.0"]),
+                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.7.1"]),
                 port: 9865, model: .hub(repo: "mlx-community/nemotron-3.5-asr-streaming-0.6b"), licence: .other,
                 streaming: false, symbol: "brain")
         case .moonshine:
@@ -492,7 +524,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .moonshine, kind: .stt, expectedBackendName: "moonshine", displayName: "Moonshine",
                 tagline: "Small, fast English recognition",
-                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.7.0"]),
+                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.7.1"]),
                 port: 9965, model: .backendManaged(spec: "medium-streaming@en"), licence: .mit, streaming: false,
                 symbol: "moon.stars")
         case .cohere:
@@ -502,7 +534,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .cohere, kind: .stt, expectedBackendName: "cohere", displayName: "Cohere Transcribe",
                 tagline: "Multilingual recognition, 14 languages",
-                runtime: .sttHelper(engine: "cohere", requirements: ["pipecat-local-stt-server[cohere]==0.7.0"]),
+                runtime: .sttHelper(engine: "cohere", requirements: ["pipecat-local-stt-server[cohere]==0.7.1"]),
                 port: 10065, model: .hub(repo: "CohereLabs/cohere-transcribe-2.0"), licence: .apache2,
                 streaming: false, symbol: "globe",
                 variantLabel: "2B", variantDetail: "More accurate")

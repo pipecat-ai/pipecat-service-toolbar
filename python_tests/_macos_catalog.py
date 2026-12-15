@@ -208,11 +208,23 @@ def macos_stt_pinned_revisions() -> dict[str, str]:
     return pins
 
 
+def macos_phonon_revisions() -> dict[str, str]:
+    """``ServiceCatalog.phononRevisions``: Phonon model repo -> the Hub commit prefetched."""
+    text = SERVICE_SWIFT.read_text()
+    body = text.split("static let phononRevisions: [String: String] = [", 1)[1]
+    body = body.split("\n    ]\n", 1)[0]
+    pins = dict(re.findall(r'^ {8}"([^"]+)": "([0-9a-f]{40})",$', body, re.MULTILINE))
+    assert len(pins) == len(body.strip().splitlines()), f"unparsed phononRevisions: {body}"
+    return pins
+
+
 def _snapshot(args: str, model_repo: str | None) -> Snapshot:
     repo = re.match(r'\s*repo: (repo|"([^"]+)")', args)
     assert repo, args
     if "revision: sttPinnedRevisions[repo]" in args:
         revision = macos_stt_pinned_revisions().get(model_repo or "")
+    elif "revision: phononRevisions[repo]" in args:
+        revision = macos_phonon_revisions().get(model_repo or "")
     else:
         assert re.search(r"revision: (nil|\")", args) or "revision:" not in args, args
         revision = _optional_string(args, "revision")

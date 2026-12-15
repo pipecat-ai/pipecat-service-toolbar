@@ -31,7 +31,7 @@ import Testing
             .appleSpeech: 9465, .whisper: 9565, .kyutai: 9665,
             .parakeet: 9765, .nemotron: 9865, .moonshine: 9965, .cohere: 10065,
             // Variants: the family's port + 1, 2, ...
-            .phononQ8: 9366, .phononQ4: 9367,
+            .phononQ8: 9366, .phononQ4: 9367, .phonon8M: 9368, .phonon15M: 9369, .phonon9V: 9370,
             .whisperLargeV3: 9566, .whisperMedium: 9567, .whisperSmall: 9568, .whisperBase: 9569, .whisperTiny: 9570,
             .kyutai2B: 9666, .cohereNano: 10066,
         ]
@@ -77,6 +77,12 @@ import Testing
         #expect(Service.fishTTS.info.licence.isRestrictive)
         #expect(!Service.kokoro.info.licence.isRestrictive)
         #expect(!Service.kyutai.info.licence.isRestrictive)
+        // The default Phonon is Apache-2.0; its gated small siblings are non-commercial or
+        // declare no licence (commercial use is not granted either way).
+        #expect(!Service.phonon.info.licence.isRestrictive)
+        #expect(Service.phonon8M.info.licence == .ccByNC && Service.phonon15M.info.licence == .ccByNC)
+        #expect(Service.phonon9V.info.licence == .undeclared && Service.phonon9V.info.licence.isRestrictive)
+        #expect(!WeightsLicence.undeclared.detail.isEmpty)
     }
 
     @Test func parakeetAndNemotronEntries() {
@@ -97,8 +103,8 @@ import Testing
             return
         }
         #expect(pEngine == "parakeet" && nEngine == "nemotron")
-        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.7.0"))
-        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.7.0"))
+        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.7.1"))
+        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.7.1"))
         let root = FileManager.default.temporaryDirectory.appending(path: "toolbar-envs-\(UUID().uuidString.prefix(8))")
         let paths = AppPaths(
             supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"),
@@ -108,10 +114,10 @@ import Testing
     }
 
     @Test func everySTTEnvironmentPinsTheSameServerRelease() {
-        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.7.0")
+        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.7.1")
         for service in ServiceCatalog.services(of: .stt) {
             guard case .sttHelper(_, let reqs) = service.info.runtime else { continue }
-            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.7.0") }, "\(service)")
+            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.7.1") }, "\(service)")
         }
     }
 
@@ -280,6 +286,9 @@ import Testing
         #expect(ServiceCatalog.info(for: .phonon).cliModel == nil)
         #expect(ServiceCatalog.info(for: .phononQ8).cliModel == "phonon-q8")
         #expect(ServiceCatalog.info(for: .phononQ4).cliModel == "phonon-q4")
+        #expect(ServiceCatalog.info(for: .phonon8M).cliModel == "phonon-8m")
+        #expect(ServiceCatalog.info(for: .phonon15M).cliModel == "phonon-15m")
+        #expect(ServiceCatalog.info(for: .phonon9V).cliModel == "phonon-9v")
         #expect(ServiceCatalog.info(for: .tone).cliModel == nil)
         #expect(ServiceCatalog.info(for: .appleSpeech).cliModel == nil)
         #expect(ServiceCatalog.info(for: .moonshine).cliModel == "medium-streaming@en")
@@ -333,7 +342,7 @@ import Testing
 
 @Suite struct VariantTests {
     @Test func families() {
-        #expect(Service.phonon.variants == [.phonon, .phononQ8, .phononQ4])
+        #expect(Service.phonon.variants == [.phonon, .phononQ8, .phononQ4, .phonon8M, .phonon15M, .phonon9V])
         #expect(Service.whisperSmall.variants.first == .whisper)
         #expect(Service.kyutai2B.family == .kyutai)
         #expect(Service.kokoro.variants == [.kokoro])

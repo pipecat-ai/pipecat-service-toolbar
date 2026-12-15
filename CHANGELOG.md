@@ -30,6 +30,18 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ## [Unreleased]
 
+### Added
+
+- Three gated Phonon models as variants of Phonon, each with its own port: 8M (9368) and 15M (9369),
+  both CC-BY-NC-4.0, and 9 voices (9370), which declares no licence. Accept each model's terms on
+  Hugging Face and run `hf auth login` before the download.
+
+### Changed
+
+- TTS server pin moves from 0.9.1 to 0.10.0 and STT server pin from 0.7.0 to 0.7.1. Existing
+  environments refresh their packages the next time they start; models stay cached. The dependency
+  constraints re-resolve for both (for example Pydantic 2.14 and `parakeet-mlx` 0.8.2 for STT).
+
 ### Fixed
 
 - An environment whose packages are being replaced is marked outdated before the install starts. A

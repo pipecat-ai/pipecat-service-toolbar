@@ -44,6 +44,16 @@ import Testing
         let phonon = ServiceCatalog.snapshots(for: .phononQ8)
         #expect(phonon.count == 1)
         #expect(HubSizes.treeURL(phonon[0])?.absoluteString.contains("/tree/52433c46975bfa13144c56204c9f4ee1c5b148aa?") == true)
+        // Each gated small Phonon is sized at its own repo and pin, not the 31M's.
+        let small: [(Service, String, String)] = [
+            (.phonon8M, "gradium/phonon-c39ba90f.50", "eb5811895c01f5e0bbefe8ab8b01b8a890bda080"),
+            (.phonon15M, "gradium/phonon-e73abf82.50", "d7791b6ff30a3bf848020aeaa6d423e969fd55e5"),
+            (.phonon9V, "gradium/phonon-hda192pw.15", "4153a7aa1f84529ad779a4fdd4debd00aa11d3ba"),
+        ]
+        for (service, repo, sha) in small {
+            let snapshots = ServiceCatalog.snapshots(for: service)
+            #expect(snapshots.map(\.repo) == [repo] && snapshots.first?.revision == sha, "\(service)")
+        }
         let kokoro = ServiceCatalog.snapshots(for: .kokoro)
         #expect(HubSizes.treeURL(kokoro[0])?.absoluteString.hasSuffix("/tree/main?recursive=true") == true)
         // STT runs the upstream `prefetch`, which pins its default models: those are sized at

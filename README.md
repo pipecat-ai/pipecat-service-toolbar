@@ -59,7 +59,7 @@ These are service-construction snippets, not complete bots. For TTS, use the
 [pipecat-local-tts-server checkout](https://github.com/vr000m/pipecat-local-tts-server)
 after running `uv sync --extra examples` there, or copy its reference adapter into
 your bot project and adjust the import. See
-[Client integration](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/docs/clients.md#use-the-pipecat-adapter) for a pipeline
+[Client integration](https://github.com/vr000m/pipecat-local-tts-server/blob/df99bf31295d909bb64ebaae33187fbc8138a1a4/docs/clients.md#use-the-pipecat-adapter) for a pipeline
 sketch and the packaged Python client's WAV example.
 
 ```python
@@ -76,9 +76,9 @@ stt = LocalWebSocketSTTService(host="127.0.0.1", port=9465)
 
 The TTS adapter takes explicit endpoint arguments; environment variables alone
 do not configure it. To use `TTS_WS_HOST`/`TTS_WS_PORT`, resolve and pass them as
-shown in [Endpoints and authentication](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/docs/clients.md#endpoints-and-authentication).
+shown in [Endpoints and authentication](https://github.com/vr000m/pipecat-local-tts-server/blob/df99bf31295d909bb64ebaae33187fbc8138a1a4/docs/clients.md#endpoints-and-authentication).
 For STT setup, consult the
-[STT client and Pipecat integration guide](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.0/docs/integration.md#pipecat-integration).
+[STT client and Pipecat integration guide](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.1/docs/integration.md#pipecat-integration).
 
 ## Documentation
 

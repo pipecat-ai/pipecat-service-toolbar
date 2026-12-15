@@ -1,7 +1,7 @@
 # Recorded pins for the bundled TTS server wheel. Regenerate with scripts/compile_tts_constraints.py.
-# server: pipecat-local-tts-server==0.9.1
-# source-commit: 78823eeabf1f36c464243af1bd41b879d058c028
-# content-sha256: 6d105b99430d92e5eef850982306aa68e953e0f025d41104bfa0be280647fd5d
+# server: pipecat-local-tts-server==0.10.0
+# source-commit: df99bf31295d909bb64ebaae33187fbc8138a1a4
+# content-sha256: 9d3a00f85fb0bc95f71d5f4d38a7a32a6abad7bc0c4ffb0b1d382cf5de522ee4
 addict==2.4.0
     # via misaki
 aiofiles==25.1.0
@@ -16,10 +16,11 @@ annotated-doc==0.0.4
     # via typer
 annotated-types==0.7.0
     # via pydantic
-anyio==4.14.0
+anyio==4.16.0
     # via
     #   httpx
     #   httpx2
+    #   mlx-audio
     #   openai
 attrs==26.1.0
     # via
@@ -38,10 +39,11 @@ catalogue==2.0.10
     #   spacy
     #   srsly
     #   thinc
-certifi==2026.6.17
+certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+    #   mlx-audio
     #   requests
 cffi==2.0.0
     # via
@@ -92,9 +94,10 @@ docstring-parser==0.18.0
     # via pipecat-ai
 espeakng-loader==0.2.4
     # via misaki
-filelock==3.29.4
+filelock==4.6.1
     # via
     #   huggingface-hub
+    #   mlx-audio
     #   torch
 flatbuffers==25.12.19
     # via onnxruntime
@@ -105,6 +108,7 @@ frozenlist==1.8.0
 fsspec==2026.6.0
     # via
     #   huggingface-hub
+    #   mlx-audio
     #   torch
 h11==0.16.0
     # via
@@ -141,8 +145,10 @@ isodate==0.7.2
     # via csvw
 jinja2==3.1.6
     # via
+    #   mlx-audio
     #   spacy
     #   torch
+    #   transformers
 jiter==0.15.0
     # via openai
 joblib==1.5.3
@@ -177,7 +183,7 @@ mistral-common==1.11.5
     # via pipecat-local-tts-server
 mlx==0.32.4
     # via mlx-audio
-mlx-audio==0.6.1
+mlx-audio==0.6.11
     # via pipecat-local-tts-server
 mlx-metal==0.32.4 ; sys_platform == 'darwin'
     # via mlx
@@ -355,6 +361,7 @@ regex==2026.5.9
 requests==2.34.2
     # via
     #   mistral-common
+    #   mlx-audio
     #   pipecat-local-tts-server
     #   spacy
     #   tiktoken
@@ -449,7 +456,7 @@ typer==0.25.1
     #   spacy
     #   transformers
     #   weasel
-typing-extensions==4.15.0
+typing-extensions==4.16.0
     # via
     #   aiohttp
     #   aiosignal
@@ -471,8 +478,10 @@ typing-inspection==0.4.2
     # via pydantic
 uritemplate==4.2.0
     # via csvw
-urllib3==2.7.0
-    # via requests
+urllib3==2.8.1
+    # via
+    #   mlx-audio
+    #   requests
 wasabi==1.1.3
     # via
     #   spacy

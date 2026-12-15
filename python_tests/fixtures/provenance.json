@@ -1,17 +1,17 @@
 {
   "_comment": "Where each recorded server file comes from. test_server_pins.py checks the releases against the pins and each fixture's sha256 against its file. A file recorded from the TTS repository (the tts and contract sections) names its path there as source, which scripts/check_tts_fixtures.py compares with tts.source_commit. Re-record a fixture from its source (regenerate server-pins/stt/constraints/stt-*.txt with scripts/compile_stt_constraints.py), then update its sha256 here (shasum -a 256 <path>).",
   "tts": {
-    "version": "0.9.1",
-    "source_commit": "78823eeabf1f36c464243af1bd41b879d058c028",
+    "version": "0.10.0",
+    "source_commit": "df99bf31295d909bb64ebaae33187fbc8138a1a4",
     "repository": "https://github.com/vr000m/pipecat-local-tts-server",
     "fixtures": {
       "python_tests/fixtures/upstream/tts-README.md": {
         "source": "README.md",
-        "sha256": "a01f954c8701b23ee6b4608b47d5a0febff9799874b7483c6b8079773ba4b107"
+        "sha256": "fc3c4eb2be9b3405d0fe624df0c25dd5dcf700436c5446c22617264b066847bc"
       },
       "python_tests/fixtures/upstream/tts-justfile": {
         "source": "justfile",
-        "sha256": "66e2f21629c01f69ce1802de6c52006f53df56a76c61a0580fdb5dbd5ef3c790"
+        "sha256": "715a980f88b46661d0928dd91558fdc53bacc0871a1eb7811aff54091bcd5887"
       }
     }
   },
@@ -25,26 +25,26 @@
     }
   },
   "stt": {
-    "version": "0.7.0",
+    "version": "0.7.1",
     "repository": "https://github.com/vr000m/pipecat-local-stt-server",
     "fixtures": {
       "server-pins/stt/constraints/stt-cohere.txt": {
-        "sha256": "c504f3e0eafcdab79270258661ce83e83b3e8992af05414bbd68a373c6b9425c"
+        "sha256": "95a620cd789391986026aa5f814fe6952b43830cc869c8b21f862b9b2e320139"
       },
       "server-pins/stt/constraints/stt-kyutai.txt": {
-        "sha256": "eaa33bdc3044710d7426d163e32fd9f8df2d29a08f5465cedf9ab3f7e8874b7f"
+        "sha256": "f72781be92586fc30cfbcd4c1b2202e00ca016a6acdf529e9f5f74d2191d6ada"
       },
       "server-pins/stt/constraints/stt-moonshine.txt": {
-        "sha256": "6ad30ed6096b10bbcaf85e970fb5813486de0a95705d9f985ee16d776bab1e37"
+        "sha256": "ade2f0d972ef83473f59ab64d30d75cced46edca6ed189a1afa7ccff8e970093"
       },
       "server-pins/stt/constraints/stt-nemotron.txt": {
-        "sha256": "f86ec451e1392fb1c1cb47c66f46e315d54436f6eb319122cda5f6f634a88f98"
+        "sha256": "d3a3a3bc021f0914c1e52f52d1c14e69f665f39520d2c0f1790433733c828550"
       },
       "server-pins/stt/constraints/stt-parakeet.txt": {
-        "sha256": "e099faf40460141f780c8c5bbc904355207cdc1179ca1829f51737ecdc251b3b"
+        "sha256": "41f9e1ecb2b1f0b30bb739c5ce75f5a77c880737c793bf09c435602fa9ead9b4"
       },
       "server-pins/stt/constraints/stt-whisper.txt": {
-        "sha256": "275b1d1a0ccc53636651809460e56b64edee694d85ea64d2584504daa96cc8c9"
+        "sha256": "75edffeba2f83155d125362e34c18cd9087a2f19b42bf99c21985025cd90e32c"
       },
       "python_tests/fixtures/stt_prefetch_check_lines.jsonl": {
         "sha256": "56f8796452b05219be9e8aba01ec359f24f6c295f55df9c0ef3a487bef294277"
@@ -58,8 +58,8 @@
       "python_tests/fixtures/stt_prefetch_fetch_moonshine_lines.jsonl": {
         "sha256": "a023d7b01463c4531ecf348c6944425b2a395bec38fbe1bebb9f36c032784f06"
       },
-      "python_tests/fixtures/stt_server_0.7.0_source.txt": {
-        "sha256": "2ac31fe9848c5685843da9daeb25edc35c885bd6c887c614d0cfe7f4191d982c"
+      "python_tests/fixtures/stt_server_0.7.1_source.txt": {
+        "sha256": "34db0ec2a76fe4ff35b36afdba55ec665a9a78259c4ee1ed5f7eb131a4637bad"
       },
       "python_tests/fixtures/stt_supervised_lines.jsonl": {
         "sha256": "26272a5db554cfd321ae7926c8c1f8784487cfeefd63ec46f39510f2f88a33a0"

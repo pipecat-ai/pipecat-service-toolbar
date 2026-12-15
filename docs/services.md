@@ -29,12 +29,21 @@ can run side by side. Variants share their family's Python environment.
 | Variant | Port | Model |
 |---|---|---|
 | Phonon 8-bit, 4-bit | 9366, 9367 | `phonon-q8`, `phonon-q4` (converted from Phonon's weights) |
+| Phonon 8M, 15M | 9368, 9369 | `phonon-8m` (`gradium/phonon-c39ba90f.50`), `phonon-15m` (`gradium/phonon-e73abf82.50`); gated, CC-BY-NC-4.0, one `default` voice |
+| Phonon 9 voices | 9370 | `phonon-9v` (`gradium/phonon-hda192pw.15`); gated, no licence declared, nine named voices (default `reuben`) |
 | Whisper Large v3, Medium, Small, Base, Tiny | 9566–9570 | `mlx-community/whisper-{large-v3,medium,small,base,tiny}-mlx` |
 | Kyutai STT 2.6B (English) | 9666 | `kyutai/stt-2.6b-en-mlx` |
 | Cohere Transcribe Nano (450M) | 10066 | `CohereLabs/cohere-transcribe-2.0-nano` |
 
-TTS services speak the [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/docs/protocol.md) (`tts_server`). STT services speak the
-[STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.0/docs/protocol.md) (`stt_server`).
+The small Phonon models (8M, 15M, 9 voices) are gated on Hugging Face. Accept each model's terms on its
+model page with the account whose token you use, then run `hf auth login` (or launch the app with
+`HF_TOKEN` set); without that the download fails with the Hub's gated-repository error. 8M and 15M
+are CC-BY-NC-4.0 (non-commercial); the 9-voice repository declares no licence, so check with its
+publisher before commercial use. The install also builds a small compatibility view of the downloaded weights, with no progress
+shown (a few seconds for 9 voices); if that build fails, `serve` builds it at first start instead.
+
+TTS services speak the [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/df99bf31295d909bb64ebaae33187fbc8138a1a4/docs/protocol.md) (`tts_server`). STT services speak the
+[STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.1/docs/protocol.md) (`stt_server`).
 Any client of either works unchanged. The ports match the launchd agents the server repositories install
 (`just tts-install` and `just stt-*`, run there, not in this checkout); see [Servers you didn't start](usage.md#servers-you-didnt-start)
 for running both.
@@ -67,7 +76,7 @@ cohere` with the variable exported); see [Servers you didn't start](usage.md#ser
   `Contents/Resources/constraints/` in the app bundle. A bundled app refuses the install
   when the engine's file is missing. The upstream CLI runs the service
   (`python -m stt_server prefetch` and `serve --supervised`). The default STT models (Whisper large-v3-turbo,
-  Kyutai 1B, Parakeet, Nemotron, Cohere 2B) and Cohere Nano are pinned to a recorded Hub commit by upstream 0.7.0
+  Kyutai 1B, Parakeet, Nemotron, Cohere 2B) and Cohere Nano are pinned to a recorded Hub commit by upstream 0.7.1
   itself (`PINNED_REVISIONS`; `prefetch --json` reports the `revision`). The app passes
   no revision flag (there is none), only `--model <repo>`: a model other than a pinned
   default (the other Whisper sizes, Kyutai 2.6B) follows the repo's `main`. Moonshine is

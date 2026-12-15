@@ -3,7 +3,7 @@ name = "pipecat-service-toolbar"
 version = "0.0.0"  # not the app version: see app-version.json
 description = "Development and compatibility tests for the native Pipecat Service Toolbar"
 requires-python = ">=3.12"
-dependencies = ["pipecat-local-tts-server==0.9.1"]
+dependencies = ["pipecat-local-tts-server==0.10.0"]
 
 [dependency-groups]
 dev = ["pytest==9.1.1", "pytest-asyncio==1.4.0", "ruff==0.15.19"]
@@ -15,7 +15,7 @@ package = false
 constraint-dependencies = [
     "packaging==26.2",
     "pygments==2.20.0",
-    "typing-extensions==4.15.0",
+    "typing-extensions==4.16.0",
     "websockets==16.0",
 ]
 

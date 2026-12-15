@@ -1,6 +1,6 @@
 # Verbatim excerpts of the upstream STT server, recorded for the lean drift tests
 # (tests/test_supervised_contract.py, tests/test_macos_catalog_drift.py), which cannot import it.
-# release: pipecat-local-stt-server 0.7.0 (tag v0.7.0, commit 0a359e0c9769a50af4faeaeadd7b7551e20d96eb)
+# release: pipecat-local-stt-server 0.7.1 (tag v0.7.1, commit db5c486dab0d84044980f3cb7b60cb8a4e05ddb4)
 # Re-record from the new tag whenever ServiceCatalog.sttServerRequirement moves; the tests check
 # that the release above is the one the app installs.
 ## stt_server/supervise.py
