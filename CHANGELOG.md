@@ -36,6 +36,10 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
   quit or crash during a refresh (for example the 0.6.0 to 0.7.0 STT move) no longer leaves the old
   fingerprint on a half-updated environment, which an older Toolbar build would have trusted and
   started. The real fingerprint is written back once the install finishes.
+- Removing an environment, or clearing a half-built one before a rebuild, deletes its marker and variant
+  markers before the rest of the tree. A crash or quit in the middle no longer leaves a Python
+  binary that reads as a ready, installed environment and fails at its first import. A removal whose
+  last step fails still deletes the model folders and reports both failures.
 
 ## [0.5.0] - 2026-12-14
 

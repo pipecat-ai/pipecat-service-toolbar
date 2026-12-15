@@ -605,6 +605,80 @@ import Testing
         #expect(marker.fingerprint == tools.fingerprint(for: service.info))
     }
 
+    /// Removing the environment tree is not atomic. When it stops part-way (here the last delete
+    /// fails, as a crash would leave it) the Python binary survives, so the marker and the variant
+    /// markers must already be gone: otherwise the leftover reads as a ready, installed environment
+    /// that is never rebuilt and fails at the first import.
+    @Test(.disabled(if: getuid() == 0, "root can delete from a read-only folder, so the fixture cannot fail")) func anInterruptedRemovalNeverLeavesAReadyEnvironment() async throws {
+        let (manager, paths) = try Self.manager()
+        try await Self.fakeEnvironment(.tone, manager, paths)
+        try await manager.recordVariant(.tone, installed: true)
+        #expect(manager.isRequested(.tone))
+        // A read-only bin/ keeps python in place, so removing the tree throws after the markers went.
+        let bin = paths.python(.tone).deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: bin.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path) }
+
+        var failed = false
+        do { try await manager.remove(.tone, deleteModel: false) } catch { failed = true }
+
+        #expect(failed, "the fixture should make the tree delete fail")
+        #expect(FileManager.default.fileExists(atPath: paths.python(.tone).path), "python survives, as after a crash")
+        guard case .missing = manager.environmentStatus(.tone) else {
+            Issue.record("a half-removed environment must not read as ready or outdated")
+            return
+        }
+        #expect(!manager.isRequested(.tone))
+    }
+
+    /// The order is the invariant: the marker goes before the variant records. With the records
+    /// first, a removal cut short would leave a marker that names its builder, and `isRequested`
+    /// falls back to that marker once `.variants/` is gone, so the leftover would read as ready and
+    /// installed. Here `.variants/` cannot be emptied, so the removal stops right after the marker.
+    @Test(.disabled(if: getuid() == 0, "root can delete from a read-only folder, so the fixture cannot fail")) func theMarkerIsDeletedBeforeTheVariantRecords() async throws {
+        let (manager, paths) = try Self.manager()
+        try await Self.fakeEnvironment(.tone, manager, paths)
+        try await manager.recordVariant(.tone, installed: true)
+        let variants = paths.variantsDir(.tone)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: variants.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: variants.path) }
+
+        var failed = false
+        do { try await manager.remove(.tone, deleteModel: false) } catch { failed = true }
+
+        #expect(failed, "the fixture should make the variant records' delete fail")
+        #expect(FileManager.default.fileExists(atPath: paths.variantMarker(.tone).path), "the record survives, as after a crash")
+        guard case .missing = manager.environmentStatus(.tone) else {
+            Issue.record("the marker must already be gone when the variant records are not")
+            return
+        }
+    }
+
+    /// Clearing a half-built environment before a rebuild takes the same ordered delete: a stale
+    /// sibling record in the tree it replaces never survives into the new environment.
+    @Test func aRebuildDiscardsTheStaleRecordsOfAHalfBuiltEnvironment() async throws {
+        let (manager, paths) = try Self.manager()
+        let python = paths.python(.phonon)
+        try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: python.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+        // An install that died before its marker, with a sibling's record left in `.variants/`.
+        try FileManager.default.createDirectory(at: paths.variantsDir(.phonon), withIntermediateDirectories: true)
+        try Self.createRecord(paths.variantMarker(.phononQ8))
+        #expect(manager.environmentStatus(.phonon) == .missing)
+        #expect(manager.isRequested(.phononQ8))
+
+        try await manager.install(.phonon, mode: .packages).consume { _ in }
+
+        #expect(!manager.isRequested(.phononQ8), "a stale record survived into the rebuilt environment")
+        #expect(manager.isRequested(.phonon))
+    }
+
+    private static func createRecord(_ url: URL) throws {
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        }
+    }
+
     @Test func siblingsShareAnEnvironment() async throws {
         let (manager, paths) = try Self.manager()
         try await Self.fakeEnvironment(.phonon, manager, paths)
@@ -1230,6 +1304,40 @@ private final class RaceBox<T: Sendable>: @unchecked Sendable {
 
         #expect(manager.environmentStatus(.pocketTTS) == .missing)
         #expect(!FileManager.default.fileExists(atPath: repo.path), "model weights survived removal")
+    }
+
+    /// The environment's marker is deleted first, so a failed last step leaves the service reading
+    /// as not installed and nothing could locate its weights again. The weights must already be gone.
+    @Test(.disabled(if: getuid() == 0, "root can delete from a read-only folder, so the fixture cannot fail")) func aFailedEnvironmentDeleteStillDeletesTheModel() async throws {
+        let (manager, paths) = try VariantTests.manager()
+        let repo = paths.hubDir.appending(path: "models--mlx-community--pocket-tts")
+        let snapshot = repo.appending(path: "snapshots/abc")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: snapshot.appending(path: "w.safetensors").path, contents: Data(count: 8))
+        let python = paths.python(.pocketTTS)
+        try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let json = """
+            {"event":"check","path":"\(snapshot.path)","cached":true}
+            {"event":"summary","cached":true,"size_bytes":8}
+            """
+        try "#!/bin/sh\ncat <<'EOF'\n\(json)\nEOF\n".write(to: python, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
+        try EnvironmentMarker(
+            service: Service.pocketTTS.rawValue, fingerprint: await manager.tools.fingerprint(for: Service.pocketTTS.info),
+            python: "3.12.0", createdAt: Date()
+        ).write(paths.marker(.pocketTTS))
+        // A read-only bin/ keeps python in place: the last delete of the tree throws.
+        let bin = python.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: bin.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path) }
+
+        var message = ""
+        do { try await manager.remove(.pocketTTS, deleteModel: true) } catch { message = error.localizedDescription }
+
+        #expect(message.contains("could not be fully removed"), "got: \(message)")
+        #expect(message.contains(paths.envDir(.pocketTTS).path), "the failure should name the environment")
+        #expect(!FileManager.default.fileExists(atPath: repo.path), "the weights must not be stranded")
+        #expect(manager.environmentStatus(.pocketTTS) == .missing)
     }
 
     /// An environment whose `prefetch --check` prints `rows`, for removal tests.
