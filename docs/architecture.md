@@ -103,7 +103,9 @@ family gets its own venv. Kyutai's pins (`mlx<0.27`, `huggingface-hub<0.29`) cla
 the other engines' stacks, which separate venvs make harmless. An environment
 marker records what the venv was built from: the wheel name for TTS, the
 requirement list for STT. A mismatch triggers a package-only refresh before the
-next start.
+next start. While a refresh replaces the packages the marker holds the placeholder
+`refreshing` instead (see "Refresh in progress" under Fingerprints), so a refresh that
+a quit, Cancel or crash cut short reads as outdated too.
 
 ### Variants
 
@@ -726,6 +728,15 @@ the bare file name.
   `Tools.fingerprint(for:)` (the TTS wheel name, or an STT engine's requirement
   list), so refreshing one never marks an existing environment outdated. A pin refresh
   reaches an existing environment only with its next package reinstall.
+- **Refresh in progress.** The marker is written only after the package step and the version
+  probe, so an interrupted refresh would leave the old fingerprint on a modified environment.
+  `EnvironmentManager` therefore rewrites an existing marker with the placeholder fingerprint
+  `refreshing` (service, Python version and date unchanged) before it touches the packages. No
+  real fingerprint matches it, so every Toolbar build, older ones included, reads the environment
+  as outdated until a finished install writes the real fingerprint back. A new environment has no
+  marker until its install finishes. A refresh that fails (offline, a resolver error) also leaves
+  `refreshing` behind: uv's exit status cannot show that nothing was replaced, so the environment
+  stays outdated until a reinstall succeeds, and an older build rolled back to will reinstall it.
 
 ### Supervised contract
 

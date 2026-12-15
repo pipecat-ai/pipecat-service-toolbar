@@ -535,6 +535,76 @@ import Testing
         ).write(paths.marker(service))
     }
 
+    /// The marker is rewritten only after the package step, so a refresh that dies in between
+    /// must not leave the old fingerprint on a modified environment: an older build would trust it.
+    @Test func aFailedRefreshLeavesTheEnvironmentOutdated() async throws {
+        let (_, paths) = try Self.manager()
+        let tools = Tools(
+            uv: URL(filePath: "/usr/bin/false"), wheel: URL(filePath: "/tmp/pipecat_local_tts_server-0-py3-none-any.whl"),
+            constraints: nil, source: .override)
+        let manager = EnvironmentManager(paths: paths, tools: tools)
+        try await Self.fakeEnvironment(.tone, manager, paths)
+        guard case .ready = manager.environmentStatus(.tone) else {
+            Issue.record("the fixture environment should start ready")
+            return
+        }
+
+        var failed = false
+        do { try await manager.install(.tone, mode: .packages).consume { _ in } } catch { failed = true }
+
+        #expect(failed)
+        guard case .outdated(let marker) = manager.environmentStatus(.tone) else {
+            Issue.record("a failed package step must not leave the environment ready")
+            return
+        }
+        // Any reader comparing against a real fingerprint (an older build included) sees a mismatch.
+        #expect(marker.fingerprint == EnvironmentManager.refreshingFingerprint)
+        #expect(marker.fingerprint != tools.fingerprint(for: Service.tone.info))
+        // The pre-variant marker still names the environment's builder.
+        #expect(marker.service == Service.tone.rawValue)
+        #expect(marker.python == "3.12.0")
+    }
+
+    @Test func aFinishedRefreshWritesTheRealFingerprintBack() async throws {
+        let (manager, paths) = try Self.manager()
+        try await Self.fakeEnvironment(.tone, manager, paths)
+
+        try await manager.install(.tone, mode: .packages).consume { _ in }
+
+        guard case .ready(let marker) = manager.environmentStatus(.tone) else {
+            Issue.record("a finished refresh must leave the environment ready")
+            return
+        }
+        #expect(marker.fingerprint == (await manager.tools.fingerprint(for: Service.tone.info)))
+    }
+
+    /// The marker is already invalid while uv replaces the packages (not just after a failure), for
+    /// the TTS wheel fingerprint and an STT engine's requirement list alike. A fake uv copies the
+    /// marker it finds when it runs, then succeeds, and the real fingerprint comes back afterwards.
+    @Test(arguments: [Service.tone, Service.whisper])
+    func theMarkerIsInvalidWhileUvReplacesThePackages(_ service: Service) async throws {
+        let (_, paths) = try Self.manager()
+        let seen = paths.supportDir.appending(path: "marker-seen-by-uv")
+        let uv = paths.supportDir.appending(path: "uv")
+        try "#!/bin/sh\ncp '\(paths.marker(service).path)' '\(seen.path)'\nexit 0\n".write(to: uv, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: uv.path)
+        let tools = Tools(
+            uv: uv, wheel: URL(filePath: "/tmp/pipecat_local_tts_server-0-py3-none-any.whl"), constraints: nil, source: .override)
+        let manager = EnvironmentManager(paths: paths, tools: tools)
+        try await Self.fakeEnvironment(service, manager, paths)
+
+        try await manager.install(service, mode: .packages).consume { _ in }
+
+        let duringInstall = try #require(EnvironmentMarker.read(seen), "uv never ran")
+        #expect(duringInstall.fingerprint == EnvironmentManager.refreshingFingerprint)
+        #expect(duringInstall.fingerprint != tools.fingerprint(for: service.info))
+        guard case .ready(let marker) = manager.environmentStatus(service) else {
+            Issue.record("a finished refresh must leave the environment ready")
+            return
+        }
+        #expect(marker.fingerprint == tools.fingerprint(for: service.info))
+    }
+
     @Test func siblingsShareAnEnvironment() async throws {
         let (manager, paths) = try Self.manager()
         try await Self.fakeEnvironment(.phonon, manager, paths)

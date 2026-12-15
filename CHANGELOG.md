@@ -30,6 +30,13 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ## [Unreleased]
 
+### Fixed
+
+- An environment whose packages are being replaced is marked outdated before the install starts. A
+  quit or crash during a refresh (for example the 0.6.0 to 0.7.0 STT move) no longer leaves the old
+  fingerprint on a half-updated environment, which an older Toolbar build would have trusted and
+  started. The real fingerprint is written back once the install finishes.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
