@@ -11,6 +11,8 @@ extraction provenance and compatibility: docs/migration.md.
 - Tester drops (self-signed interim channel): `just app-tester-package`; guide `docs/tester-install.md`,
   checklist in `docs/development.md` "Tester drops". A tester drop never touches app-version.json or CHANGELOG.md.
 - Notarized DMG: `just app-dmg` (setup check `just app-dmg-doctor`); guide `docs/development.md` "Notarized DMG".
+  Releases can be immutable: create the GitHub release as a draft with the `.dmg` and `.sha256` attached, then
+  publish. Never publish first (a published release cannot gain assets and its tag name is reserved for good).
   It never touches app-version.json or CHANGELOG.md. This repo is public: team IDs, key IDs and vault names
   live only in the git-ignored `.env` and `.private/`; commit placeholders (`.env.example`) only.
 - Keep bundle identifier `ai.pipecat.ServiceToolbar`, signing identity continuity,
