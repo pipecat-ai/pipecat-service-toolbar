@@ -437,7 +437,11 @@ public actor EnvironmentManager {
 
             emit(.stage(.environment))
             // A half-built env from an interrupted install is never trusted.
-            try? FileManager.default.removeItem(at: envDir)
+            do {
+                try discardEnvironment(backend)
+            } catch {
+                throw InstallError(stage: .environment, message: error.localizedDescription, logTail: [])
+            }
             try await step(backend, .environment, emit: emit) {
                 Subprocess(
                     .init(
@@ -507,6 +511,23 @@ public actor EnvironmentManager {
             service: backend.rawValue, fingerprint: tools.fingerprint(for: info),
             python: pythonVersion, createdAt: Date()
         ).write(paths.marker(backend))
+    }
+
+    /// Deletes a family's environment so that stopping part-way never leaves one that reads as
+    /// working. `removeItem` on the whole tree is not atomic: a crash or quit mid-delete would leave
+    /// the Python binary with the marker (read as ready, never rebuilt) and the variant markers (read
+    /// as installed). The marker goes first, which alone makes the environment read as missing; then
+    /// `.variants`, so no stale record survives into a rebuild; then the rest of the tree. The order
+    /// holds against a process crash or quit; no `fsync` separates the steps, so a power loss can
+    /// still persist a later delete and lose an earlier one.
+    private func discardEnvironment(_ backend: Service) throws {
+        let fm = FileManager.default
+        // `exists`, not `fileExists`: a dangling link at the environment's path still gets removed.
+        guard Self.exists(paths.envDir(backend)) else { return }
+        for leaf in [paths.marker(backend), paths.variantsDir(backend)] where Self.exists(leaf) {
+            try fm.removeItem(at: leaf)
+        }
+        try fm.removeItem(at: paths.envDir(backend))
     }
 
     /// What an environment's marker holds while its packages are being replaced. It matches no
@@ -722,9 +743,13 @@ public actor EnvironmentManager {
                 kept = candidates.filter(Self.exists)
             }
         }
+        // The environment's own failure is held back, not thrown: its marker is already gone, so the
+        // service reads as not installed and nothing could locate the weights again. The model
+        // folders are deleted first and both failures are reported together.
+        var environmentFailure: String?
         if siblings.isEmpty {
-            if fm.fileExists(atPath: paths.envDir(backend).path) {
-                try fm.removeItem(at: paths.envDir(backend))
+            do { try discardEnvironment(backend) } catch {
+                environmentFailure = "\(paths.envDir(backend).path): \(error.localizedDescription)"
             }
         } else {
             try recordVariant(backend, installed: false)
@@ -740,6 +765,12 @@ public actor EnvironmentManager {
             }
             guard Self.exists(folder) else { continue }
             do { try fm.removeItem(at: folder) } catch { failures.append("\(folder.path): \(error.localizedDescription)") }
+        }
+        if let environmentFailure {
+            throw RemovalError(
+                message: "The environment could not be fully removed and now reads as not installed. "
+                    + (doomed.isEmpty ? "" : "Model files were deleted where possible. ")
+                    + "Remaining: " + ([environmentFailure] + failures).joined(separator: "; "))
         }
         if !failures.isEmpty {
             throw RemovalError(message: "The environment was removed, but model files remain: " + failures.joined(separator: "; "))

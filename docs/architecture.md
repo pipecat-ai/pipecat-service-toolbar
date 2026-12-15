@@ -737,6 +737,11 @@ the bare file name.
   marker until its install finishes. A refresh that fails (offline, a resolver error) also leaves
   `refreshing` behind: uv's exit status cannot show that nothing was replaced, so the environment
   stays outdated until a reinstall succeeds, and an older build rolled back to will reinstall it.
+- **Removal order.** Deleting an environment tree is not atomic, so `discardEnvironment` removes the
+  marker and then `.variants` before the rest. A removal cut short by a crash or quit leaves a tree
+  that reads as missing (the next install rebuilds it), never a working-looking one; the steps are
+  not fsynced, so a power loss can still reorder them. If the final delete fails, `remove` still
+  deletes the model folders and throws one error naming both.
 
 ### Supervised contract
 
