@@ -726,6 +726,7 @@ struct FooterBar: View {
                     "Restore running services on launch",
                     isOn: Binding(get: { app.restoreOnLaunch }, set: { app.restoreOnLaunch = $0 }))
                 Divider()
+                Text(AppVersion.current)
                 Button(quitTitle) { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
             } label: {

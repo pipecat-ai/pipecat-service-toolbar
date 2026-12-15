@@ -33,6 +33,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 - Cohere Transcribe (2B, and a Nano 450M variant) as a speech-to-text service on ports 10065 and
   10066. It is multilingual (14 languages), commit-oriented (no interim results) and Apache-2.0.
+- The gear menu shows the app version and build (for example `Version 0.4.2 (475)`).
 
 ### Changed
 
