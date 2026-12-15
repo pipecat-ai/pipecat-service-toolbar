@@ -532,6 +532,45 @@ import Testing
         #expect(!manager.isRequested(.kyutai))
     }
 
+    /// The model step's python, answering `prefetch --json` with `lines` on stdout at exit 0.
+    private static func fakePrefetch(_ lines: [String], for service: Service) async throws -> EnvironmentManager {
+        let (manager, paths) = try Self.manager()
+        try await Self.fakeEnvironment(service, manager, paths)
+        let python = paths.python(service)
+        try "#!/bin/sh\ncat <<'EOF'\n\(lines.joined(separator: "\n"))\nEOF\nexit 0\n"
+            .write(to: python, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
+        return manager
+    }
+
+    /// `prefetch` exits 0 with `complete{cached:false}` when the server would refuse the weights it
+    /// just downloaded (it warns first, and says why): that is a failed model step, not a success.
+    @Test func aDownloadTheServerWouldRefuseFailsTheModelStep() async throws {
+        let manager = try await Self.fakePrefetch(
+            [
+                #"{"event":"warning","repo":"gradium/phonon-hda192pw.15","message":"serve would refuse gradium/phonon-hda192pw.15: incomplete snapshot"}"#,
+                #"{"event":"complete","backend":"phonon","model":"phonon-9v","cached":false,"size_bytes":10}"#,
+            ], for: .phonon9V)
+        do {
+            try await manager.install(.phonon9V, mode: .model).consume { _ in }
+            Issue.record("a refused download finished as a success")
+        } catch let error as InstallError {
+            #expect(error.stage == .model)
+            #expect(error.message.contains("incomplete snapshot"), "\(error.message)")
+        }
+    }
+
+    /// Only an explicit `cached:false` fails: a `complete` that says `true`, or omits it, is a success.
+    @Test func aCompleteEventThatDoesNotSayNotCachedSucceeds() async throws {
+        for complete in [
+            #"{"event":"complete","backend":"phonon","model":"phonon-9v","cached":true,"size_bytes":10}"#,
+            #"{"event":"complete","backend":"phonon","model":"phonon-9v","size_bytes":10}"#,
+        ] {
+            let manager = try await Self.fakePrefetch([complete], for: .phonon9V)
+            try await manager.install(.phonon9V, mode: .model).consume { _ in }
+        }
+    }
+
     /// A built environment as `install` leaves it: an executable python and the marker.
     static func fakeEnvironment(_ service: Service, _ manager: EnvironmentManager, _ paths: AppPaths) async throws {
         try FileManager.default.createDirectory(

@@ -48,6 +48,9 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ### Fixed
 
+- A model download that exits cleanly but ends with `complete` reporting `cached: false` (the
+  server downloaded the files but would refuse them at start) now fails the model step, with the
+  server's warning as the reason, instead of finishing as a successful install.
 - An environment whose packages are being replaced is marked outdated before the install starts. A
   quit or crash during a refresh (for example the 0.6.0 to 0.7.0 STT move) no longer leaves the old
   fingerprint on a half-updated environment, which an older Toolbar build would have trusted and
