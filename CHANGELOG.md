@@ -44,9 +44,9 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 - Phonon 8-bit and 4-bit read "Model missing" after the move until you press Download, which converts
   the cached weights again without downloading them: the converted copy is keyed by the mlx-audio
   version (0.6.1 to 0.6.11). The previous converted copies (about 100 MB) stay in
-  `~/.cache/pipecat-tts-server/phonon` until you delete them. Delete Everything on the Phonon 8M,
-  15M and 9-voice models likewise leaves the server's converted copy in that folder (about 24 MB
-  for 9 voices); delete it by hand.
+  `~/.cache/pipecat-tts-server/phonon` (under `$XDG_CACHE_HOME` instead when you set it) until you
+  delete them. Delete Everything on the Phonon 8M, 15M and 9-voice models likewise leaves the
+  server's converted copy in that folder (about 24 MB for 9 voices); delete it by hand.
 
 ### Fixed
 

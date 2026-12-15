@@ -35,14 +35,15 @@ can run side by side. Variants share their family's Python environment.
 | Kyutai STT 2.6B (English) | 9666 | `kyutai/stt-2.6b-en-mlx` |
 | Cohere Transcribe Nano (450M) | 10066 | `CohereLabs/cohere-transcribe-2.0-nano` |
 
-The small Phonon models (8M, 15M, 9 voices) are gated on Hugging Face. Accept each model's terms on its
-model page with the account whose token you use, then run `hf auth login` (or launch the app with
-`HF_TOKEN` set); without that the download fails with the Hub's gated-repository error. Starting the
-service needs the same credential (the server fails its start with a gated-repository hint otherwise):
-`hf auth login` is stored, whereas `HF_TOKEN` reaches the app only when it is launched from a shell that exports it. 8M and 15M
-are CC-BY-NC-4.0 (non-commercial); the 9-voice repository declares no licence, so check with its
-publisher before commercial use. The install also builds a small compatibility view of the downloaded weights, with no progress
-shown (a few seconds for 9 voices); if that build fails, `serve` builds it at first start instead.
+The small Phonon models (8M, 15M, 9 voices) are gated on Hugging Face. Accept each model's terms on
+its model page with the account whose token you use, then run `hf auth login` (or launch the app
+with `HF_TOKEN` set); without that the download fails with the Hub's gated-repository error.
+Starting the service needs the same credential (the server fails its start with a gated-repository
+hint otherwise): `hf auth login` is stored, whereas `HF_TOKEN` reaches the app only when it is
+launched from a shell that exports it. 8M and 15M are CC-BY-NC-4.0 (non-commercial); the 9-voice
+repository declares no licence, so check with its publisher before commercial use. The install also
+builds a small compatibility view of the downloaded weights, with no progress shown (a few seconds
+for 9 voices); if that build fails, `serve` builds it at first start instead.
 
 TTS services speak the [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/df99bf31295d909bb64ebaae33187fbc8138a1a4/docs/protocol.md) (`tts_server`). STT services speak the
 [STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.1/docs/protocol.md) (`stt_server`).
