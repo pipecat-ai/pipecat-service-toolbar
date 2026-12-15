@@ -42,7 +42,9 @@ See [build and signing details](docs/development.md#build-and-test).
 The defaults are **Kokoro TTS** on port **8765** and **Apple Speech STT** on
 port **9465**. The catalog also includes Phonon, Pocket TTS, Qwen3, Voxtral, Dia,
 Fish S2 Pro, Whisper, Kyutai STT, Parakeet, Nemotron, Moonshine, Cohere Transcribe, and a test tone.
-Model variants have separate ports and can run side by side.
+Model variants have separate ports and can run side by side. The Phonon 8M, 15M and 9-voice
+variants are gated on Hugging Face and are CC-BY-NC-4.0 or declare no licence; see
+[services and models](docs/services.md#services).
 
 See [services and models](docs/services.md) for the full port map, model IDs,
 licences and runtime requirements. Each running service offers **Copy URL**,

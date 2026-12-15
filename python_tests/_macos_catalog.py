@@ -198,24 +198,24 @@ def mlx_audio_default_patterns() -> tuple[str, ...]:
     return tuple(_SWIFT_STRING.findall(text.split("])", 1)[0]))
 
 
-def macos_stt_pinned_revisions() -> dict[str, str]:
-    """``ServiceCatalog.sttPinnedRevisions``: STT model repo -> the Hub commit sized."""
+def _swift_revision_table(name: str) -> dict[str, str]:
+    """``ServiceCatalog.<name>``, a ``[String: String]`` of repo -> 40-hex Hub commit."""
     text = SERVICE_SWIFT.read_text()
-    body = text.split("static let sttPinnedRevisions: [String: String] = [", 1)[1]
+    body = text.split(f"static let {name}: [String: String] = [", 1)[1]
     body = body.split("\n    ]\n", 1)[0]
     pins = dict(re.findall(r'^ {8}"([^"]+)": "([0-9a-f]{40})",$', body, re.MULTILINE))
-    assert len(pins) == len(body.strip().splitlines()), f"unparsed sttPinnedRevisions: {body}"
+    assert len(pins) == len(body.strip().splitlines()), f"unparsed {name}: {body}"
     return pins
+
+
+def macos_stt_pinned_revisions() -> dict[str, str]:
+    """``ServiceCatalog.sttPinnedRevisions``: STT model repo -> the Hub commit sized."""
+    return _swift_revision_table("sttPinnedRevisions")
 
 
 def macos_phonon_revisions() -> dict[str, str]:
     """``ServiceCatalog.phononRevisions``: Phonon model repo -> the Hub commit prefetched."""
-    text = SERVICE_SWIFT.read_text()
-    body = text.split("static let phononRevisions: [String: String] = [", 1)[1]
-    body = body.split("\n    ]\n", 1)[0]
-    pins = dict(re.findall(r'^ {8}"([^"]+)": "([0-9a-f]{40})",$', body, re.MULTILINE))
-    assert len(pins) == len(body.strip().splitlines()), f"unparsed phononRevisions: {body}"
-    return pins
+    return _swift_revision_table("phononRevisions")
 
 
 def _snapshot(args: str, model_repo: str | None) -> Snapshot:

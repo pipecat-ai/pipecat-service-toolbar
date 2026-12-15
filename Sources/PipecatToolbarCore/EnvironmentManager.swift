@@ -618,6 +618,8 @@ public actor EnvironmentManager {
                 case "complete" where event.cached == false:
                     // Exit 0, but the server says its own `serve` would refuse these weights
                     // (the warning just before it says why): not an install that finished.
+                    // The server (prefetch_finalize) warns just before this, but that order is not
+                    // part of the supervised contract and `complete` has no message, hence the fallback.
                     refusal = lastWarning ?? "the server would not accept the downloaded files"
                 case "error":
                     failure = event

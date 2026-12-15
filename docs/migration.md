@@ -119,7 +119,10 @@ the release the excerpt's name and header record, and the opt-in `PIPECAT_STT_SE
    entries names its path in the server repository as `source`, which is what the check reads).
    `just tts-fixtures-check <path>` (run in CI, as in step 2) exits non-zero until every file
    matches (the contract as canonical JSON, so a change of a value's type counts).
-5. Run `just app-test`, `uv run pytest` and `just app-build`. `RepositoryMigrationTests` then
+5. When the server's Phonon revision pins (`_REVISION_PINS` in `tts_server/backends/phonon.py`)
+   change, update `phononRevisions` in `Sources/PipecatToolbarCore/Service.swift` to match;
+   `python_tests/test_macos_catalog_drift.py` compares the two.
+6. Run `just app-test`, `uv run pytest` and `just app-build`. `RepositoryMigrationTests` then
    fails (see below).
 
 **STT** (`pipecat-local-stt-server`):

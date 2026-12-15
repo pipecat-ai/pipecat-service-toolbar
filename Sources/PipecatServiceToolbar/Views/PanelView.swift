@@ -460,8 +460,15 @@ struct VariantRow: View {
     var body: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.info.variantLabel ?? model.info.displayName)
-                    .font(.system(size: 12.5, weight: .medium))
+                HStack(spacing: 5) {
+                    Text(model.info.variantLabel ?? model.info.displayName)
+                        .font(.system(size: 12.5, weight: .medium))
+                    // A variant can carry a stricter licence than its family's (which FamilyRow
+                    // badges), so the row shows its own before the download.
+                    if model.info.licence.isRestrictive {
+                        LicenceBadge(licence: model.info.licence)
+                    }
+                }
                 CatalogSubtitle(model: model, note: model.info.variantDetail)
             }
             Spacer(minLength: 6)

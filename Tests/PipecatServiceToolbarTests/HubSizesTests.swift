@@ -55,14 +55,16 @@ import Testing
         #expect(phonon.count == 1)
         #expect(HubSizes.treeURL(phonon[0])?.absoluteString.contains("/tree/52433c46975bfa13144c56204c9f4ee1c5b148aa?") == true)
         // Each gated small Phonon is sized at its own repo and pin, not the 31M's.
-        let small: [(Service, String, String)] = [
-            (.phonon8M, "gradium/phonon-c39ba90f.50", "eb5811895c01f5e0bbefe8ab8b01b8a890bda080"),
-            (.phonon15M, "gradium/phonon-e73abf82.50", "d7791b6ff30a3bf848020aeaa6d423e969fd55e5"),
-            (.phonon9V, "gradium/phonon-hda192pw.15", "4153a7aa1f84529ad779a4fdd4debd00aa11d3ba"),
+        let small: [(Service, String)] = [
+            (.phonon8M, "gradium/phonon-c39ba90f.50"),
+            (.phonon15M, "gradium/phonon-e73abf82.50"),
+            (.phonon9V, "gradium/phonon-hda192pw.15"),
         ]
-        for (service, repo, sha) in small {
+        for (service, repo) in small {
             let snapshots = ServiceCatalog.snapshots(for: service)
-            #expect(snapshots.map(\.repo) == [repo] && snapshots.first?.revision == sha, "\(service)")
+            let pin = ServiceCatalog.phononRevisions[repo]
+            #expect(snapshots.map(\.repo) == [repo] && snapshots.first?.revision == pin, "\(service)")
+            #expect(pin != nil && pin != phonon[0].revision, "\(service) shares the 31M's pin")
         }
         let kokoro = ServiceCatalog.snapshots(for: .kokoro)
         #expect(HubSizes.treeURL(kokoro[0])?.absoluteString.hasSuffix("/tree/main?recursive=true") == true)
