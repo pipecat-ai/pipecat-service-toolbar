@@ -2590,6 +2590,21 @@ final class ConcurrencyGauge: @unchecked Sendable {
         #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: "phonon-q8"), port: 9365) == nil)
         #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: "phonon-q8"), port: 9367) == nil)
         #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: "phonon-q4"), port: 9366) == nil)
+        // The gated small models answer to their own alias on their own port only: neither the repo
+        // id they fetched, nor a sibling's alias, nor their alias on another Phonon port.
+        let small: [(Service, String, String)] = [
+            (.phonon6_8M, "phonon-6.8m", "gradium/phonon-6.8m-en"),
+            (.phonon13_3M, "phonon-13.3m", "gradium/phonon-13.3m-en"),
+            (.phonon4_5M, "phonon-4.5m", "gradium/phonon-4.5m-en-9voices"),
+        ]
+        for (service, alias, repo) in small {
+            let port = service.info.port
+            #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: alias), port: port)?.service == service, "\(service)")
+            #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: repo), port: port) == nil, "\(service)")
+            for other in Service.phonon.variants where other != service {
+                #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: alias), port: other.info.port) == nil, "\(alias) on \(other)")
+            }
+        }
     }
 
     @Test func whisperVariantsAllReportMlx() throws {
