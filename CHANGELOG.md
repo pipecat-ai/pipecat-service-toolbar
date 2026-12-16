@@ -41,11 +41,12 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 - TTS server pin moves from 0.9.1 to 0.10.0 and STT server pin from 0.7.0 to 0.7.1. Existing
   environments refresh their packages the next time they start; downloaded models stay cached. The
   dependency constraints re-resolve for both (for example Pydantic 2.14 and `parakeet-mlx` 0.8.2 for STT).
-- Phonon 8-bit and 4-bit read "Model missing" after the move until you press Resume Download, which converts
-  the cached weights again without downloading them: the converted copy is keyed by the mlx-audio
-  version (0.6.1 to 0.6.11). The previous converted copies (about 100 MB) stay in
-  `~/.cache/pipecat-tts-server/phonon` (under `$XDG_CACHE_HOME` instead when you set it) until you
-  delete them. Delete Everything on the Phonon 8M, 15M and 9-voice models likewise leaves the
+- Phonon 8-bit and 4-bit convert their cached weights once more after the move, without downloading
+  anything: the converted copy is keyed by the mlx-audio version (0.6.1 to 0.6.11). The server does
+  it at the next start, or the panel shows "Model missing" with Resume Download, which does it. The
+  previous converted copies (about 100 MB) stay in `~/.cache/pipecat-tts-server/phonon` (under
+  `$XDG_CACHE_HOME/pipecat-tts-server/phonon` instead when you set it) until you delete them.
+  Delete Everything on the Phonon 8M, 15M and 9-voice models likewise leaves the
   server's converted copy in that folder (about 24 MB for 9 voices); delete it by hand.
 
 ### Fixed

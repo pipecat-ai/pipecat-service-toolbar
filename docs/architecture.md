@@ -614,7 +614,7 @@ leaves it running).
   keeps every candidate folder. Only folders inside the model roots are
   deleted. Derived weights are tracked only for the quantized Phonon variants.
   The gated 8M, 15M and 9-voice models build a compatibility view under
-  `~/.cache/pipecat-tts-server/phonon` (or `$XDG_CACHE_HOME`) that Delete
+  `~/.cache/pipecat-tts-server/phonon` (or `$XDG_CACHE_HOME/pipecat-tts-server/phonon`) that Delete
   Everything does not remove; the CHANGELOG tells users to delete it by hand.
 - Leftovers are reported, never silent: a folder kept for an unanswered
   sibling, one the deletion guard refuses, or one that can't be deleted fails
