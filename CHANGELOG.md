@@ -35,6 +35,8 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 - Three gated Phonon models as variants of Phonon, each with its own port: 8M (9368) and 15M (9369),
   both CC-BY-NC-4.0, and 9 voices (9370), which declares no licence. Accept each model's terms on
   Hugging Face and run `hf auth login` before the download.
+- Variant rows in Add Models show a licence badge when the variant's licence is restrictive or
+  undeclared, so the 8M, 15M and 9-voice models are marked before the download.
 
 ### Changed
 
