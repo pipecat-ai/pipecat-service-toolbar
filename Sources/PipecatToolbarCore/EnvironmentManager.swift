@@ -616,10 +616,10 @@ public actor EnvironmentManager {
                     lastWarning = event.message
                     emit(.warning(event.message ?? "A model file could not be downloaded."))
                 case "complete" where event.cached == false:
-                    // Exit 0, but the server says its own `serve` would refuse these weights
-                    // (the warning just before it says why): not an install that finished.
-                    // The server (prefetch_finalize) warns just before this, but that order is not
-                    // part of the supervised contract and `complete` has no message, hence the fallback.
+                    // Exit 0, but the server says these weights are unusable (a warning just before it
+                    // may say why): not an install that finished. The pinned TTS server does not send
+                    // this today. That warning-then-complete order is not part of the supervised
+                    // contract and `complete` has no message, hence the fallback.
                     refusal = lastWarning ?? "the server would not accept the downloaded files"
                 case "error":
                     failure = event

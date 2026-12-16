@@ -36,9 +36,9 @@ enum HelloFixtures {
         Reported(service: .phonon, name: "phonon", model: "gradium/phonon-31m-en", rate: 24000),
         Reported(service: .phononQ8, name: "phonon", model: "phonon-q8", rate: 24000),
         Reported(service: .phononQ4, name: "phonon", model: "phonon-q4", rate: 24000),
-        Reported(service: .phonon8M, name: "phonon", model: "phonon-8m", rate: 24000),
-        Reported(service: .phonon15M, name: "phonon", model: "phonon-15m", rate: 24000),
-        Reported(service: .phonon9V, name: "phonon", model: "phonon-9v", rate: 24000),
+        Reported(service: .phonon6_8M, name: "phonon", model: "phonon-6.8m", rate: 24000),
+        Reported(service: .phonon13_3M, name: "phonon", model: "phonon-13.3m", rate: 24000),
+        Reported(service: .phonon4_5M, name: "phonon", model: "phonon-4.5m", rate: 24000),
         Reported(service: .pocketTTS, name: "pocket_tts", model: "mlx-community/pocket-tts", rate: 24000),
         Reported(
             service: .qwen3TTS, name: "qwen3_tts", model: "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16",

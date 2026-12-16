@@ -29,23 +29,20 @@ can run side by side. Variants share their family's Python environment.
 | Variant | Port | Model |
 |---|---|---|
 | Phonon 8-bit, 4-bit | 9366, 9367 | `phonon-q8`, `phonon-q4` (converted from Phonon's weights) |
-| Phonon 8M, 15M | 9368, 9369 | `phonon-8m` (`gradium/phonon-c39ba90f.50`), `phonon-15m` (`gradium/phonon-e73abf82.50`); gated, CC-BY-NC-4.0, one `default` voice |
-| Phonon 9 voices | 9370 | `phonon-9v` (`gradium/phonon-hda192pw.15`); gated, no licence declared, nine named voices (default `reuben`) |
+| Phonon 6.8M, 13.3M | 9368, 9369 | `phonon-6.8m` (`gradium/phonon-6.8m-en`), `phonon-13.3m` (`gradium/phonon-13.3m-en`); gated, CC-BY-NC-4.0, one `default` voice |
+| Phonon 4.5M | 9370 | `phonon-4.5m` (`gradium/phonon-4.5m-en-9voices`); gated, CC-BY-NC-4.0, nine named voices (default `tilly`) |
 | Whisper Large v3, Medium, Small, Base, Tiny | 9566–9570 | `mlx-community/whisper-{large-v3,medium,small,base,tiny}-mlx` |
 | Kyutai STT 2.6B (English) | 9666 | `kyutai/stt-2.6b-en-mlx` |
 | Cohere Transcribe Nano (450M) | 10066 | `CohereLabs/cohere-transcribe-2.0-nano` |
 
-The small Phonon models (8M, 15M, 9 voices) are gated on Hugging Face. Accept each model's terms on
+The small Phonon models (4.5M, 6.8M, 13.3M) are gated on Hugging Face. Accept each model's terms on
 its model page with the account whose token you use, then run `hf auth login` (or launch the app
 with `HF_TOKEN` set); without that the download fails with the Hub's gated-repository error.
 Starting the service needs the same credential (the server fails its start with a gated-repository
 hint otherwise): `hf auth login` is stored, whereas `HF_TOKEN` reaches the app only when it is
-launched from a shell that exports it. 8M and 15M are CC-BY-NC-4.0 (non-commercial); the 9-voice
-repository declares no licence, so check with its publisher before commercial use. The install also
-builds a small compatibility view of the downloaded weights, with no progress shown (a few seconds
-for 9 voices); if that build fails, `serve` builds it at first start instead.
+launched from a shell that exports it. All three are CC-BY-NC-4.0 (non-commercial).
 
-TTS services speak the [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/df99bf31295d909bb64ebaae33187fbc8138a1a4/docs/protocol.md) (`tts_server`). STT services speak the
+TTS services speak the [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/docs/protocol.md) (`tts_server`). STT services speak the
 [STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.1/docs/protocol.md) (`stt_server`).
 Any client of either works unchanged. The ports match the launchd agents the server repositories install
 (`just tts-install` and `just stt-*`, run there, not in this checkout); see [Servers you didn't start](usage.md#servers-you-didnt-start)

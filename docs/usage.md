@@ -21,8 +21,8 @@ then **Start**. Right-click a running service to copy its URL or Pipecat snippet
   progress (with Cancel) until the model is starting, while nothing else in that category is
   active (an exception to the rule above).
 - **Add Models**: every model, by type, with Get, Start and download progress.
-  Python and model weights are fetched on first Get; nothing is bundled. The Phonon 8M, 15M and
-  9-voice models are gated: accept their terms on Hugging Face, then run `hf auth login` or launch the
+  Python and model weights are fetched on first Get; nothing is bundled. The Phonon 4.5M, 6.8M and
+  13.3M models are gated: accept their terms on Hugging Face, then run `hf auth login` or launch the
   app with `HF_TOKEN` set (see [Services and models](services.md#services)).
 - **Right-click** any service: **Copy URL**, **Copy Pipecat Service**,
   **Copy Environment Variables**, Start/Stop, **Delete Model…** (an External

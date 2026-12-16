@@ -110,7 +110,7 @@ a quit, Cancel or crash cut short reads as outdated too.
 ### Variants
 
 A family can list several weights variants (Phonon full precision, 8-bit and
-4-bit, and the gated 8M, 15M and 9-voice models; Whisper Turbo to Tiny; Kyutai 1B and 2.6B). Each is a `Service` case with
+4-bit, and the gated 4.5M, 6.8M and 13.3M models; Whisper Turbo to Tiny; Kyutai 1B and 2.6B). Each is a `Service` case with
 its own port (the family's port + 1, 2, ...), log and state, so siblings run side
 by side. They share the family's venv (`envs/<family>`) and server backend; a
 variant only adds `--model` (`phonon-q8`, a Whisper repo) to `prefetch` and
@@ -122,7 +122,7 @@ Installing a
 second variant downloads only its weights. Installs and removals on one family
 are serialized. Deleting a variant keeps the files an installed sibling still
 uses (Phonon's full precision, 8-bit and 4-bit share one Hugging Face repo and the 8-bit and 4-bit
-conversions are their own; the 8M, 15M and 9-voice models each have a repo of their own), and the venv goes with the last variant; a
+conversions are their own; the 4.5M, 6.8M and 13.3M models each have a repo of their own), and the venv goes with the last variant; a
 `.backendManaged` service keeps its weights (see [Model source](#model-source)). In Add
 Models, a family's uninstalled variants share one row that expands to list them;
 once installed, each is an ordinary row.
@@ -137,7 +137,7 @@ wire). Every other policy is read off those two, and no call site re-derives the
 | Case | Entries | Weights |
 |---|---|---|
 | `.none` | tone, Apple Speech | nothing to download |
-| `.hub(repo:alias:)` | every other TTS and STT entry | the shared Hugging Face cache; `alias` is the backend's `--model` alias (Phonon `phonon-q8` / `phonon-q4` / `phonon-8m` / `phonon-15m` / `phonon-9v`) |
+| `.hub(repo:alias:)` | every other TTS and STT entry | the shared Hugging Face cache; `alias` is the backend's `--model` alias (Phonon `phonon-q8` / `phonon-q4` / `phonon-4.5m` / `phonon-6.8m` / `phonon-13.3m`) |
 | `.backendManaged(spec:)` | Moonshine (`medium-streaming@en`), STT only | fetched by the backend from its own CDN into `~/Library/Caches/moonshine_voice` (moonshine-voice 0.1.6 `get_cache_dir`: `MOONSHINE_VOICE_CACHE`, else `platformdirs.user_cache_dir("moonshine_voice")`), outside the Hugging Face cache |
 
 - **Delete** (`weightsLocation`: `.none`, `.hubCache(repo:)`, `.backendManaged`):
@@ -489,7 +489,7 @@ app-started.
 
 ## Protocols
 
-- **TTS.** The upstream [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/df99bf31295d909bb64ebaae33187fbc8138a1a4/docs/protocol.md), at the bundled release's source commit. Clients send JSON text, then commit.
+- **TTS.** The upstream [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/docs/protocol.md), at the bundled release's source commit. Clients send JSON text, then commit.
   Audio streams back as base64 pcm16 deltas at the model's rate. The app's
   `TTSClient` plays it through `AVAudioEngine`, coalescing 20 ms frames into
   100 ms buffers. A Try it request's whole lifecycle is one pure reducer,
@@ -511,7 +511,7 @@ app-started.
   - Stop after the commit sends `response.cancel` behind it (a cancel before the
     commit is a no-op, and the commit would hold the connection's one in-flight
     slot), and the stopped request stays `cancelling` until the server answers;
-    a Speak meanwhile waits for that ([TTS session lifecycle, §3](https://github.com/vr000m/pipecat-local-tts-server/blob/df99bf31295d909bb64ebaae33187fbc8138a1a4/docs/protocol.md#3-session-lifecycle)). So requests are serial
+    a Speak meanwhile waits for that ([TTS session lifecycle, §3](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/docs/protocol.md#3-session-lifecycle)). So requests are serial
     on the wire and at most one commit is ever unanswered.
   - Each frame carries an `event_id` (`tryit-N.clear`, `tryit-N.append`,
     `tryit-N`); the server echoes it as `previous_event_id` on
@@ -613,9 +613,6 @@ leaves it running).
   voices repos). A sibling whose check gives no answer (it failed, or quit stopped it)
   keeps every candidate folder. Only folders inside the model roots are
   deleted. Derived weights are tracked only for the quantized Phonon variants.
-  The gated 8M, 15M and 9-voice models build a compatibility view under
-  `~/.cache/pipecat-tts-server/phonon` (or `$XDG_CACHE_HOME/pipecat-tts-server/phonon`) that Delete
-  Everything does not remove; the CHANGELOG tells users to delete it by hand.
 - Leftovers are reported, never silent: a folder kept for an unanswered
   sibling, one the deletion guard refuses, or one that can't be deleted fails
   the removal with `RemovalError` ("Couldn't remove", listing each path), after

@@ -287,7 +287,7 @@ def test_swift_snapshots_match_prefetch_specs(monkeypatch):
         ]
         assert snapshots[name] == python, name
     assert snapshots["phonon_q8"][0].revision, "the parser sees the Phonon pin"
-    for small in ("phonon_8m", "phonon_15m", "phonon_9v"):
+    for small in ("phonon_6_8m", "phonon_13_3m", "phonon_4_5m"):
         assert snapshots[small][0].revision != snapshots["phonon"][0].revision, small
 
 

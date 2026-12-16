@@ -60,9 +60,9 @@ import Testing
         #expect(pin.map { HubSizes.treeURL(phonon[0])?.absoluteString.contains("/tree/\($0)?") == true } == true)
         // Each gated small Phonon is sized at its own repo and pin, not the 31M's.
         let small: [(Service, String)] = [
-            (.phonon8M, "gradium/phonon-c39ba90f.50"),
-            (.phonon15M, "gradium/phonon-e73abf82.50"),
-            (.phonon9V, "gradium/phonon-hda192pw.15"),
+            (.phonon6_8M, "gradium/phonon-6.8m-en"),
+            (.phonon13_3M, "gradium/phonon-13.3m-en"),
+            (.phonon4_5M, "gradium/phonon-4.5m-en-9voices"),
         ]
         for (service, repo) in small {
             let snapshots = ServiceCatalog.snapshots(for: service)

@@ -31,7 +31,7 @@ import Testing
             .appleSpeech: 9465, .whisper: 9565, .kyutai: 9665,
             .parakeet: 9765, .nemotron: 9865, .moonshine: 9965, .cohere: 10065,
             // Variants: the family's port + 1, 2, ...
-            .phononQ8: 9366, .phononQ4: 9367, .phonon8M: 9368, .phonon15M: 9369, .phonon9V: 9370,
+            .phononQ8: 9366, .phononQ4: 9367, .phonon6_8M: 9368, .phonon13_3M: 9369, .phonon4_5M: 9370,
             .whisperLargeV3: 9566, .whisperMedium: 9567, .whisperSmall: 9568, .whisperBase: 9569, .whisperTiny: 9570,
             .kyutai2B: 9666, .cohereNano: 10066,
         ]
@@ -77,12 +77,11 @@ import Testing
         #expect(Service.fishTTS.info.licence.isRestrictive)
         #expect(!Service.kokoro.info.licence.isRestrictive)
         #expect(!Service.kyutai.info.licence.isRestrictive)
-        // The default Phonon is Apache-2.0; its gated small siblings are non-commercial or
-        // declare no licence (commercial use is not granted either way).
+        // The default Phonon is Apache-2.0; its gated small siblings are non-commercial.
         #expect(!Service.phonon.info.licence.isRestrictive)
-        #expect(Service.phonon8M.info.licence == .ccByNC && Service.phonon15M.info.licence == .ccByNC)
-        #expect(Service.phonon9V.info.licence == .undeclared && Service.phonon9V.info.licence.isRestrictive)
-        #expect(!WeightsLicence.undeclared.detail.isEmpty)
+        for small in [Service.phonon6_8M, .phonon13_3M, .phonon4_5M] {
+            #expect(small.info.licence == .ccByNC && small.info.licence.isRestrictive, "\(small)")
+        }
     }
 
     @Test func parakeetAndNemotronEntries() {
@@ -286,9 +285,9 @@ import Testing
         #expect(ServiceCatalog.info(for: .phonon).cliModel == nil)
         #expect(ServiceCatalog.info(for: .phononQ8).cliModel == "phonon-q8")
         #expect(ServiceCatalog.info(for: .phononQ4).cliModel == "phonon-q4")
-        #expect(ServiceCatalog.info(for: .phonon8M).cliModel == "phonon-8m")
-        #expect(ServiceCatalog.info(for: .phonon15M).cliModel == "phonon-15m")
-        #expect(ServiceCatalog.info(for: .phonon9V).cliModel == "phonon-9v")
+        #expect(ServiceCatalog.info(for: .phonon6_8M).cliModel == "phonon-6.8m")
+        #expect(ServiceCatalog.info(for: .phonon13_3M).cliModel == "phonon-13.3m")
+        #expect(ServiceCatalog.info(for: .phonon4_5M).cliModel == "phonon-4.5m")
         #expect(ServiceCatalog.info(for: .tone).cliModel == nil)
         #expect(ServiceCatalog.info(for: .appleSpeech).cliModel == nil)
         #expect(ServiceCatalog.info(for: .moonshine).cliModel == "medium-streaming@en")
@@ -342,7 +341,7 @@ import Testing
 
 @Suite struct VariantTests {
     @Test func families() {
-        #expect(Service.phonon.variants == [.phonon, .phononQ8, .phononQ4, .phonon8M, .phonon15M, .phonon9V])
+        #expect(Service.phonon.variants == [.phonon, .phononQ8, .phononQ4, .phonon6_8M, .phonon13_3M, .phonon4_5M])
         #expect(Service.whisperSmall.variants.first == .whisper)
         #expect(Service.kyutai2B.family == .kyutai)
         #expect(Service.kokoro.variants == [.kokoro])
@@ -543,16 +542,16 @@ import Testing
         return manager
     }
 
-    /// `prefetch` exits 0 with `complete{cached:false}` when the server would refuse the weights it
-    /// just downloaded (it warns first, and says why): that is a failed model step, not a success.
+    /// `prefetch` exits 0 with `complete{cached:false}` when a backend's finalize hook says the weights
+    /// it just downloaded are unusable (it warns first, and says why): a failed model step, not a success.
     @Test func aDownloadTheServerWouldRefuseFailsTheModelStep() async throws {
         let manager = try await Self.fakePrefetch(
             [
-                #"{"event":"warning","repo":"gradium/phonon-hda192pw.15","message":"serve would refuse gradium/phonon-hda192pw.15: incomplete snapshot"}"#,
-                #"{"event":"complete","backend":"phonon","model":"phonon-9v","cached":false,"size_bytes":10}"#,
-            ], for: .phonon9V)
+                #"{"event":"warning","repo":"gradium/phonon-4.5m-en-9voices","message":"serve would refuse gradium/phonon-4.5m-en-9voices: incomplete snapshot"}"#,
+                #"{"event":"complete","backend":"phonon","model":"phonon-4.5m","cached":false,"size_bytes":10}"#,
+            ], for: .phonon4_5M)
         do {
-            try await manager.install(.phonon9V, mode: .model).consume { _ in }
+            try await manager.install(.phonon4_5M, mode: .model).consume { _ in }
             Issue.record("a refused download finished as a success")
         } catch let error as InstallError {
             #expect(error.stage == .model)
@@ -563,11 +562,11 @@ import Testing
     /// Only an explicit `cached:false` fails: a `complete` that says `true`, or omits it, is a success.
     @Test func aCompleteEventThatDoesNotSayNotCachedSucceeds() async throws {
         for complete in [
-            #"{"event":"complete","backend":"phonon","model":"phonon-9v","cached":true,"size_bytes":10}"#,
-            #"{"event":"complete","backend":"phonon","model":"phonon-9v","size_bytes":10}"#,
+            #"{"event":"complete","backend":"phonon","model":"phonon-4.5m","cached":true,"size_bytes":10}"#,
+            #"{"event":"complete","backend":"phonon","model":"phonon-4.5m","size_bytes":10}"#,
         ] {
-            let manager = try await Self.fakePrefetch([complete], for: .phonon9V)
-            try await manager.install(.phonon9V, mode: .model).consume { _ in }
+            let manager = try await Self.fakePrefetch([complete], for: .phonon4_5M)
+            try await manager.install(.phonon4_5M, mode: .model).consume { _ in }
         }
     }
 

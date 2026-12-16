@@ -7,7 +7,7 @@ extension Service {
         switch self {
         case .tone: .gray
         case .kokoro: .green
-        case .phonon, .phononQ8, .phononQ4, .phonon8M, .phonon15M, .phonon9V: .indigo
+        case .phonon, .phononQ8, .phononQ4, .phonon6_8M, .phonon13_3M, .phonon4_5M: .indigo
         case .pocketTTS: .orange
         case .qwen3TTS: .purple
         case .voxtralTTS: .pink
@@ -142,7 +142,7 @@ struct LicenceBadge: View {
 
     private var color: Color {
         switch licence {
-        case .ccByNC, .undeclared: .orange
+        case .ccByNC: .orange
         case .researchOnly: .red
         default: .secondary
         }
