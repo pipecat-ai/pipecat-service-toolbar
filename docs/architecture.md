@@ -612,7 +612,9 @@ leaves it running).
   installed sibling's check names (Phonon's full precision, 8-bit and 4-bit share the model and
   voices repos). A sibling whose check gives no answer (it failed, or quit stopped it)
   keeps every candidate folder. Only folders inside the model roots are
-  deleted. Derived weights are tracked only for the quantized Phonon variants.
+  deleted. Derived weights are tracked only for the quantized Phonon variants. The offline
+  check reports only the conversion keyed to the current mlx-audio version, so a conversion
+  keyed to an older version is not discovered and stays on disk (see the changelog).
 - Leftovers are reported, never silent: a folder kept for an unanswered
   sibling, one the deletion guard refuses, or one that can't be deleted fails
   the removal with `RemovalError` ("Couldn't remove", listing each path), after
@@ -719,10 +721,12 @@ the bare file name.
   no revision flag, so the app passes none; the app's own size estimate
   (`ServiceCatalog.snapshots(for:)`) reads the same commits (`sttPinnedRevisions`, drift-tested
   against the recorded upstream excerpt) and `main` for any other model.
-- **TTS weights.** Two snapshots are pinned to a commit, the same pins the backend
+- **TTS weights.** Two sets of snapshots are pinned to a commit, the same pins the backend
   modules pass (`ServiceCatalog.snapshots(for:)`, drift-tested against
-  `prefetch_specs(model)`): Phonon's weights and Pocket TTS's voice embeddings
-  (`kyutai/pocket-tts-without-voice-cloning`). Every other TTS repo, Pocket TTS's
+  `prefetch_specs(model)`). The Phonon family's four Hub repos (the full-precision model
+  and the 4.5M, 6.8M and 13.3M variants) are pinned through `ServiceCatalog.phononRevisions`,
+  and a lean drift test compares that table with the server. Pocket TTS's voice embeddings
+  (`kyutai/pocket-tts-without-voice-cloning`) are pinned too. Every other TTS repo, Pocket TTS's
   model and Dia's codec included, follows `main`.
 - **Fingerprints.** Neither TTS weight pin is part of
   `Tools.fingerprint(for:)` (the TTS wheel name, or an STT engine's requirement
@@ -795,7 +799,8 @@ does not send this today; the check guards the contract's `cached` field.
   - The TTS wheel is SHA-256 pinned and its dependencies follow `server-pins/tts/constraints.txt`;
     STT packages are hash-pinned to the last
     transitive dependency (see Pins).
-  - Phonon's weights and Pocket TTS's voice embeddings are pinned to a commit.
+  - The Phonon family's four Hub repos (via `ServiceCatalog.phononRevisions`) and Pocket TTS's
+    voice embeddings are pinned to a commit.
     Other TTS repos (Dia's codec included) follow `main`; the default STT models are
     pinned by upstream 0.7.2 itself and other STT models follow `main`.
   - Moonshine's weights are fetched from `download.moonshine.ai` by `moonshine-voice`,

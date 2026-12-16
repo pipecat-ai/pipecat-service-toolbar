@@ -35,6 +35,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 - Three gated Phonon models as variants of Phonon, each with its own port: 6.8M (9368), 13.3M (9369)
   and 4.5M with nine named voices (9370). All three are CC-BY-NC-4.0. Accept each model's terms on
   Hugging Face and run `hf auth login` (or launch the app with `HF_TOKEN` set) before the download.
+  Each repo is pinned to a reviewed Hugging Face commit, so a download fetches a fixed snapshot.
 - Variant rows in Add Models show a licence badge when the variant's licence is restrictive, so the
   three small Phonon models are marked as non-commercial before the download.
 
