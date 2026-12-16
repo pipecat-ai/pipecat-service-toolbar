@@ -23,7 +23,8 @@ then **Start**. Right-click a running service to copy its URL or Pipecat snippet
 - **Add Models**: every model, by type, with Get, Start and download progress.
   Python and model weights are fetched on first Get; nothing is bundled. The Phonon 4.5M, 6.8M and
   13.3M models are gated: accept their terms on Hugging Face, then run `hf auth login` or launch the
-  app with `HF_TOKEN` set (see [Services and models](services.md#services)).
+  app with `HF_TOKEN` set (see [Services and models](services.md#services)). A variant row shows a
+  licence badge when its licence is restrictive; the three small Phonon models show CC-BY-NC.
 - **Right-click** any service: **Copy URL**, **Copy Pipecat Service**,
   **Copy Environment Variables**, Start/Stop, **Delete Model…** (an External
   service gets the Copy items, Test and Show Details only). Deleting

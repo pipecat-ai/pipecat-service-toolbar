@@ -764,6 +764,10 @@ registry, checked against the live package too where it is importable). The test
 checks the Swift decoder (`ServerCLIEvent`), the error codes (`SupervisedErrorCode`, the
 union of both emitters' lists) and the stt wire rate (`STTWire.rate`) against the contract.
 
+A `prefetch` that exits 0 but ends with `complete` reporting `cached: false` fails the model step
+(`EnvironmentManager.prefetch`), with the last `warning` event as the reason. The pinned TTS server
+does not send this today; the check guards the contract's `cached` field.
+
 ## Testing
 
 | Suite | What it covers |

@@ -16,9 +16,11 @@ Hugging Face cache overrides (`HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`), the
 Phonon derived cache and `MOONSHINE_VOICE_CACHE` keep their existing semantics.
 Do not reset, move or delete caches for this migration.
 
-The TTS wheel remains `pipecat_local_tts_server-0.9.1-py3-none-any.whl` and STT
-requirements remain 0.6.0 for that baseline. Their fingerprints still identify existing environments
-as ready. This guarantee covers the shipped baseline: app version 0.4.0, build 468, which
+The shipped baseline used `pipecat_local_tts_server-0.9.1-py3-none-any.whl` and STT
+requirements 0.6.0, and their fingerprints identified existing environments as ready. The current
+pins (TTS 0.10.1, STT 0.7.2) change the fingerprints, so existing environments refresh their
+packages on next start while models stay cached (see "Installed environments" below). The baseline
+guarantee covers: app version 0.4.0, build 468, which
 shipped as 0.9.1 under the old numbering (its bundle still reports 0.9.1), bundling TTS 0.9.1 and
 STT 0.6.0. An environment built by an earlier release, such
 as a Nemotron environment installed under STT 0.5.0, retains the existing package-refresh
