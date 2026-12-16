@@ -62,7 +62,7 @@ enum HelloFixtures {
             rate: 16000),
         // `backend.model` is the spec verbatim (`MoonshineBackend.model`, default `DEFAULT_MOONSHINE_MODEL`, STT 0.6.0).
         Reported(service: .moonshine, name: "moonshine", model: "medium-streaming@en", rate: 16000),
-        // `backend.model` is the Hub repo id (`CohereBackend.model`, STT 0.7.1); Nano is `--model` of the same backend.
+        // `backend.model` is the Hub repo id (`CohereBackend.model`, STT 0.7.2); Nano is `--model` of the same backend.
         Reported(service: .cohere, name: "cohere", model: "CohereLabs/cohere-transcribe-2.0", rate: 16000),
         Reported(service: .cohereNano, name: "cohere", model: "CohereLabs/cohere-transcribe-2.0-nano", rate: 16000),
     ]

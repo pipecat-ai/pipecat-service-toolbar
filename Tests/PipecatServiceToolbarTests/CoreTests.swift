@@ -102,8 +102,8 @@ import Testing
             return
         }
         #expect(pEngine == "parakeet" && nEngine == "nemotron")
-        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.7.1"))
-        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.7.1"))
+        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.7.2"))
+        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.7.2"))
         let root = FileManager.default.temporaryDirectory.appending(path: "toolbar-envs-\(UUID().uuidString.prefix(8))")
         let paths = AppPaths(
             supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"),
@@ -113,10 +113,10 @@ import Testing
     }
 
     @Test func everySTTEnvironmentPinsTheSameServerRelease() {
-        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.7.1")
+        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.7.2")
         for service in ServiceCatalog.services(of: .stt) {
             guard case .sttHelper(_, let reqs) = service.info.runtime else { continue }
-            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.7.1") }, "\(service)")
+            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.7.2") }, "\(service)")
         }
     }
 

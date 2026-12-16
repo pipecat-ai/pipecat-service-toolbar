@@ -40,10 +40,10 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ### Changed
 
-- TTS server pin moves from 0.9.1 to 0.10.1 and STT server pin from 0.7.0 to 0.7.1. Existing
+- TTS server pin moves from 0.9.1 to 0.10.1 and STT server pin from 0.7.0 to 0.7.2. Existing
   environments refresh their packages the next time they start; downloaded models stay cached. The
-  dependency constraints re-resolve for both (for example mlx-audio 0.6.12 for TTS, Pydantic 2.14 and
-  `parakeet-mlx` 0.8.2 for STT).
+  dependency constraints re-resolve for both (for example mlx-audio 0.6.12 for TTS and for the STT
+  Nemotron and Cohere engines, Pydantic 2.14 and `parakeet-mlx` 0.8.2 for STT).
 - Phonon 8-bit and 4-bit convert their cached weights once more after the move, without downloading
   anything: the converted copy is keyed by the mlx-audio version (0.6.1 to 0.6.12). The server does
   it at the next start, or the panel shows "Model missing" with Resume Download, which does it. The

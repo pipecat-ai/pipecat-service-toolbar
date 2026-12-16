@@ -43,7 +43,7 @@ hint otherwise): `hf auth login` is stored, whereas `HF_TOKEN` reaches the app o
 launched from a shell that exports it. All three are CC-BY-NC-4.0 (non-commercial).
 
 TTS services speak the [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/docs/protocol.md) (`tts_server`). STT services speak the
-[STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.1/docs/protocol.md) (`stt_server`).
+[STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.2/docs/protocol.md) (`stt_server`).
 Any client of either works unchanged. The ports match the launchd agents the server repositories install
 (`just tts-install` and `just stt-*`, run there, not in this checkout); see [Servers you didn't start](usage.md#servers-you-didnt-start)
 for running both.
@@ -76,7 +76,7 @@ cohere` with the variable exported); see [Servers you didn't start](usage.md#ser
   `Contents/Resources/constraints/` in the app bundle. A bundled app refuses the install
   when the engine's file is missing. The upstream CLI runs the service
   (`python -m stt_server prefetch` and `serve --supervised`). The default STT models (Whisper large-v3-turbo,
-  Kyutai 1B, Parakeet, Nemotron, Cohere 2B) and Cohere Nano are pinned to a recorded Hub commit by upstream 0.7.1
+  Kyutai 1B, Parakeet, Nemotron, Cohere 2B) and Cohere Nano are pinned to a recorded Hub commit by upstream 0.7.2
   itself (`PINNED_REVISIONS`; `prefetch --json` reports the `revision`). The app passes
   no revision flag (there is none), only `--model <repo>`: a model other than a pinned
   default (the other Whisper sizes, Kyutai 2.6B) follows the repo's `main`. Moonshine is

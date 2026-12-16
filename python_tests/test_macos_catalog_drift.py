@@ -22,7 +22,7 @@ import Python, so these tests parse the Swift source (one parser,
   * ``ServiceCatalog.snapshots(for:)`` (the download-size table) equals each
     TTS service's ``prefetch_specs(model)``; an STT service sizes its one model
     repo at upstream's ``PINNED_REVISIONS`` commit for a pinned default, else with no
-    revision (the app passes none: upstream 0.7.1 pins the default models itself);
+    revision (the app passes none: upstream 0.7.2 pins the default models itself);
   * the six STT families (Whisper, Kyutai, Parakeet, Nemotron, Moonshine, Cohere) keep the STT
     repo's LaunchAgent labels and ports (written out here), and backend names and
     default models (repo or spec) that equal the upstream registry, read from the recorded
@@ -385,7 +385,7 @@ def test_swift_expected_models_match_what_the_backends_report():
             assert entry.model_alias != entry.model_repo, entry.name
 
 
-# The STT repo's (pipecat-local-stt-server 0.7.1) LaunchAgents, which the app's STT entries
+# The STT repo's (pipecat-local-stt-server 0.7.2) LaunchAgents, which the app's STT entries
 # agree with: ``backend.name`` the server reports, port, launchd label and default model
 # (repo or spec) per catalog family. Whisper is the ``mlx`` backend; the ``.sttHelper``
 # engine name is the app's own (it names the environment and the constraints file). The
@@ -411,7 +411,7 @@ _STT_FAMILIES = {
     # Moonshine is not a Hub model: its model is a spec, passed as ``--model`` (the catalog's
     # ``model: .backendManaged(spec:)``). Port 9965.
     "moonshine": ("moonshine", 9965, "pipecat.stt-server.moonshine", "medium-streaming@en"),
-    # Cohere Transcribe 2 (STT 0.7.1): the 2B default, port 10065. Nano is a catalog variant
+    # Cohere Transcribe 2 (STT 0.7.2): the 2B default, port 10065. Nano is a catalog variant
     # (port 10066) of the same backend, selected with ``--model``.
     "cohere": ("cohere", 10065, "pipecat.stt-server.cohere", "CohereLabs/cohere-transcribe-2.0"),
 }

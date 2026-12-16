@@ -306,7 +306,7 @@ public enum ServiceCatalog {
     public static let host = "127.0.0.1"
 
     /// Pins for the STT engines' environments (verified together).
-    public static let sttServerRequirement = "pipecat-local-stt-server==0.7.1"
+    public static let sttServerRequirement = "pipecat-local-stt-server==0.7.2"
 
     public static let all: [ServiceInfo] = Service.allCases.map(info(for:))
 
@@ -468,7 +468,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .whisper, kind: .stt, expectedBackendName: "mlx", displayName: "Whisper", tagline: "OpenAI's speech recognition on MLX",
                 runtime: .sttHelper(
-                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.7.1", "mlx-whisper==0.4.3"]),
+                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.7.2", "mlx-whisper==0.4.3"]),
                 port: 9565, model: .hub(repo: "mlx-community/whisper-large-v3-turbo"), licence: .mit,
                 streaming: false, symbol: "waveform.and.mic",
                 variantLabel: "Large v3 Turbo", variantDetail: "Fast and accurate")
@@ -507,14 +507,14 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .parakeet, kind: .stt, expectedBackendName: "parakeet", displayName: "Parakeet",
                 tagline: "NVIDIA's fast multilingual recognition",
-                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.7.1"]),
+                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.7.2"]),
                 port: 9765, model: .hub(repo: "mlx-community/parakeet-tdt-0.6b-v3"), licence: .ccBy4,
                 streaming: false, symbol: "hare")
         case .nemotron:
             ServiceInfo(
                 service: .nemotron, kind: .stt, expectedBackendName: "nemotron", displayName: "Nemotron",
                 tagline: "NVIDIA's multilingual speech recognition model",
-                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.7.1"]),
+                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.7.2"]),
                 port: 9865, model: .hub(repo: "mlx-community/nemotron-3.5-asr-streaming-0.6b"), licence: .other,
                 streaming: false, symbol: "brain")
         case .moonshine:
@@ -524,7 +524,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .moonshine, kind: .stt, expectedBackendName: "moonshine", displayName: "Moonshine",
                 tagline: "Small, fast English recognition",
-                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.7.1"]),
+                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.7.2"]),
                 port: 9965, model: .backendManaged(spec: "medium-streaming@en"), licence: .mit, streaming: false,
                 symbol: "moon.stars")
         case .cohere:
@@ -534,7 +534,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .cohere, kind: .stt, expectedBackendName: "cohere", displayName: "Cohere Transcribe",
                 tagline: "Multilingual recognition, 14 languages",
-                runtime: .sttHelper(engine: "cohere", requirements: ["pipecat-local-stt-server[cohere]==0.7.1"]),
+                runtime: .sttHelper(engine: "cohere", requirements: ["pipecat-local-stt-server[cohere]==0.7.2"]),
                 port: 10065, model: .hub(repo: "CohereLabs/cohere-transcribe-2.0"), licence: .apache2,
                 streaming: false, symbol: "globe",
                 variantLabel: "2B", variantDetail: "More accurate")

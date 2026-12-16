@@ -153,7 +153,7 @@ the wheel filename in `server-pins/tts/wheel.json`; STT: each engine's requireme
 stay cached). `RepositoryMigrationTests` fails with "Existing environment would refresh" for
 every affected service: that is the signal. Its fixture
 (`Tests/PipecatServiceToolbarTests/Fixtures/pre-extraction-environments.json`) is a record of
-what is installed today (the shipped baseline, its TTS and STT rows moved to the current 0.10.1 and 0.7.1 pins, with a row per
+what is installed today (the shipped baseline, its TTS and STT rows moved to the current 0.10.1 and 0.7.2 pins, with a row per
 service added since), and every row must be ready under the current pins. Change it only when that refresh is intended: replace the affected rows with
 the fingerprints the new build writes (never add rows beside the old ones, which would then
 fail) and say in the changelog that existing environments will refresh.

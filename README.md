@@ -80,7 +80,7 @@ The TTS adapter takes explicit endpoint arguments; environment variables alone
 do not configure it. To use `TTS_WS_HOST`/`TTS_WS_PORT`, resolve and pass them as
 shown in [Endpoints and authentication](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/docs/clients.md#endpoints-and-authentication).
 For STT setup, consult the
-[STT client and Pipecat integration guide](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.1/docs/integration.md#pipecat-integration).
+[STT client and Pipecat integration guide](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.2/docs/integration.md#pipecat-integration).
 
 ## Documentation
 
