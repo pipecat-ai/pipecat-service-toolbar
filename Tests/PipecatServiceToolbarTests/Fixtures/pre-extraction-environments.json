@@ -1,49 +1,49 @@
 [
   {
     "service": "tone",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "kokoro",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "phonon",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "pocket_tts",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "qwen3_tts",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "voxtral_tts",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "dia",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "fish_tts",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
@@ -79,31 +79,31 @@
   },
   {
     "service": "phonon_q8",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
     "service": "phonon_q4",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
-    "service": "phonon_8m",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "service": "phonon_6_8m",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
-    "service": "phonon_15m",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "service": "phonon_13_3m",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },
   {
-    "service": "phonon_9v",
-    "fingerprint": "pipecat_local_tts_server-0.10.0-py3-none-any.whl",
+    "service": "phonon_4_5m",
+    "fingerprint": "pipecat_local_tts_server-0.10.1-py3-none-any.whl",
     "python": "3.12.7",
     "createdAt": "2026-11-16T00:00:00Z"
   },

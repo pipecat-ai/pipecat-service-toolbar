@@ -1,13 +1,13 @@
 {
   "_comment": "Where each recorded server file comes from. test_server_pins.py checks the releases against the pins and each fixture's sha256 against its file. A file recorded from the TTS repository (the tts and contract sections) names its path there as source, which scripts/check_tts_fixtures.py compares with tts.source_commit. Re-record a fixture from its source (regenerate server-pins/stt/constraints/stt-*.txt with scripts/compile_stt_constraints.py), then update its sha256 here (shasum -a 256 <path>).",
   "tts": {
-    "version": "0.10.0",
-    "source_commit": "df99bf31295d909bb64ebaae33187fbc8138a1a4",
+    "version": "0.10.1",
+    "source_commit": "71474b4af34ca20cb460fbdf20a8ca996a1f2732",
     "repository": "https://github.com/vr000m/pipecat-local-tts-server",
     "fixtures": {
       "python_tests/fixtures/upstream/tts-README.md": {
         "source": "README.md",
-        "sha256": "fc3c4eb2be9b3405d0fe624df0c25dd5dcf700436c5446c22617264b066847bc"
+        "sha256": "8b444fe4719926665bccb40cd66028acc79650c6b800edc0cd65c26d4b1efdf7"
       },
       "python_tests/fixtures/upstream/tts-justfile": {
         "source": "justfile",
