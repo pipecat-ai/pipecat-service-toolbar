@@ -35,7 +35,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 - Three gated Phonon models as variants of Phonon, each with its own port: 6.8M (9368), 13.3M (9369)
   and 4.5M with nine named voices (9370). All three are CC-BY-NC-4.0. Accept each model's terms on
   Hugging Face and run `hf auth login` (or launch the app with `HF_TOKEN` set) before the download.
-  Each repo is pinned to a reviewed Hugging Face commit, so a download fetches a fixed snapshot.
+  The server pins each repo to a Hugging Face commit, so a download fetches a fixed snapshot.
 - Variant rows in Add Models show a licence badge when the variant's licence is restrictive, so the
   three small Phonon models are marked as non-commercial before the download.
 
@@ -49,7 +49,8 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
   anything: the converted copy is keyed by the mlx-audio version (0.6.1 to 0.6.12). The server does
   it at the next start, or the panel shows "Model missing" with Resume Download, which does it. The
   previous converted copies (about 100 MB) stay in `~/.cache/pipecat-tts-server/phonon` (under
-  `$XDG_CACHE_HOME/pipecat-tts-server/phonon` instead when you set it) until you delete them.
+  `$XDG_CACHE_HOME/pipecat-tts-server/phonon` instead when you set it) until you delete them;
+  Delete Everything does not remove them once the packages have refreshed.
 
 ### Fixed
 
