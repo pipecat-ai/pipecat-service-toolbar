@@ -306,8 +306,11 @@ submission IDs, and this repository is public.
 git switch --detach <version-bump commit> && just app-dmg && git switch main
 cd dist/dmg && gh release create v<version> Pipecat-Service-Toolbar-<version>-b<build>.dmg \
   Pipecat-Service-Toolbar-<version>-b<build>.dmg.sha256 --target <version-bump commit> --draft \
-  --title "Pipecat Service Toolbar <version>" --notes-file <the version's CHANGELOG.md section>
+  --title "Pipecat Service Toolbar <version>" --notes-file <the version's CHANGELOG.md section, unwrapped>
 ```
+
+`CHANGELOG.md` is hard-wrapped, but GitHub shows each line break in a release body. Write the section to a
+file first, with every wrapped bullet joined onto one line, and pass that file as `--notes-file`.
 
 If `gh release create` fails, stop. An interrupted earlier attempt can leave a draft for the same tag
 (`gh release list` shows it); inspect or delete that draft, and never publish it unchecked. Once the

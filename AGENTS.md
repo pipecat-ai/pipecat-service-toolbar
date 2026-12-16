@@ -15,6 +15,8 @@ extraction provenance and compatibility: docs/migration.md.
   publish. Never publish first (a published release cannot gain assets and its tag name is reserved for good).
   It never touches app-version.json or CHANGELOG.md. This repo is public: team IDs, key IDs and vault names
   live only in the git-ignored `.env` and `.private/`; commit placeholders (`.env.example`) only.
+- GitHub release notes: `CHANGELOG.md` is hard-wrapped, but GitHub shows each line break in a release body,
+  so join every wrapped bullet onto one line when composing the notes.
 - Keep bundle identifier `ai.pipecat.ServiceToolbar`, signing identity continuity,
   preference keys, AppPaths layout, cache precedence, and environment fingerprints compatible.
 - App version/build: app-version.json (only there; notes in CHANGELOG.md, which is the app's, not the
