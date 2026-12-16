@@ -31,7 +31,7 @@ import Testing
             .appleSpeech: 9465, .whisper: 9565, .kyutai: 9665,
             .parakeet: 9765, .nemotron: 9865, .moonshine: 9965, .cohere: 10065,
             // Variants: the family's port + 1, 2, ...
-            .phononQ8: 9366, .phononQ4: 9367,
+            .phononQ8: 9366, .phononQ4: 9367, .phonon6_8M: 9368, .phonon13_3M: 9369, .phonon4_5M: 9370,
             .whisperLargeV3: 9566, .whisperMedium: 9567, .whisperSmall: 9568, .whisperBase: 9569, .whisperTiny: 9570,
             .kyutai2B: 9666, .cohereNano: 10066,
         ]
@@ -77,6 +77,11 @@ import Testing
         #expect(Service.fishTTS.info.licence.isRestrictive)
         #expect(!Service.kokoro.info.licence.isRestrictive)
         #expect(!Service.kyutai.info.licence.isRestrictive)
+        // The default Phonon is Apache-2.0; its gated small siblings are non-commercial.
+        #expect(!Service.phonon.info.licence.isRestrictive)
+        for small in [Service.phonon6_8M, .phonon13_3M, .phonon4_5M] {
+            #expect(small.info.licence == .ccByNC && small.info.licence.isRestrictive, "\(small)")
+        }
     }
 
     @Test func parakeetAndNemotronEntries() {
@@ -97,8 +102,8 @@ import Testing
             return
         }
         #expect(pEngine == "parakeet" && nEngine == "nemotron")
-        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.7.0"))
-        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.7.0"))
+        #expect(pReqs.contains("pipecat-local-stt-server[parakeet]==0.7.2"))
+        #expect(nReqs.contains("pipecat-local-stt-server[nemotron]==0.7.2"))
         let root = FileManager.default.temporaryDirectory.appending(path: "toolbar-envs-\(UUID().uuidString.prefix(8))")
         let paths = AppPaths(
             supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"),
@@ -108,10 +113,10 @@ import Testing
     }
 
     @Test func everySTTEnvironmentPinsTheSameServerRelease() {
-        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.7.0")
+        #expect(ServiceCatalog.sttServerRequirement == "pipecat-local-stt-server==0.7.2")
         for service in ServiceCatalog.services(of: .stt) {
             guard case .sttHelper(_, let reqs) = service.info.runtime else { continue }
-            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.7.0") }, "\(service)")
+            #expect(reqs.contains { $0.hasPrefix("pipecat-local-stt-server") && $0.hasSuffix("==0.7.2") }, "\(service)")
         }
     }
 
@@ -280,6 +285,9 @@ import Testing
         #expect(ServiceCatalog.info(for: .phonon).cliModel == nil)
         #expect(ServiceCatalog.info(for: .phononQ8).cliModel == "phonon-q8")
         #expect(ServiceCatalog.info(for: .phononQ4).cliModel == "phonon-q4")
+        #expect(ServiceCatalog.info(for: .phonon6_8M).cliModel == "phonon-6.8m")
+        #expect(ServiceCatalog.info(for: .phonon13_3M).cliModel == "phonon-13.3m")
+        #expect(ServiceCatalog.info(for: .phonon4_5M).cliModel == "phonon-4.5m")
         #expect(ServiceCatalog.info(for: .tone).cliModel == nil)
         #expect(ServiceCatalog.info(for: .appleSpeech).cliModel == nil)
         #expect(ServiceCatalog.info(for: .moonshine).cliModel == "medium-streaming@en")
@@ -333,7 +341,7 @@ import Testing
 
 @Suite struct VariantTests {
     @Test func families() {
-        #expect(Service.phonon.variants == [.phonon, .phononQ8, .phononQ4])
+        #expect(Service.phonon.variants == [.phonon, .phononQ8, .phononQ4, .phonon6_8M, .phonon13_3M, .phonon4_5M])
         #expect(Service.whisperSmall.variants.first == .whisper)
         #expect(Service.kyutai2B.family == .kyutai)
         #expect(Service.kokoro.variants == [.kokoro])
@@ -521,6 +529,45 @@ import Testing
             #expect(error.stage == .packages && error.message.contains("stt-"), "\(error.message)")
         }
         #expect(!manager.isRequested(.kyutai))
+    }
+
+    /// The model step's python, answering `prefetch --json` with `lines` on stdout at exit 0.
+    private static func fakePrefetch(_ lines: [String], for service: Service) async throws -> EnvironmentManager {
+        let (manager, paths) = try Self.manager()
+        try await Self.fakeEnvironment(service, manager, paths)
+        let python = paths.python(service)
+        try "#!/bin/sh\ncat <<'EOF'\n\(lines.joined(separator: "\n"))\nEOF\nexit 0\n"
+            .write(to: python, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: python.path)
+        return manager
+    }
+
+    /// `prefetch` exits 0 with `complete{cached:false}` when a backend's finalize hook says the weights
+    /// it just downloaded are unusable (it warns first, and says why): a failed model step, not a success.
+    @Test func aDownloadTheServerWouldRefuseFailsTheModelStep() async throws {
+        let manager = try await Self.fakePrefetch(
+            [
+                #"{"event":"warning","repo":"gradium/phonon-4.5m-en-9voices","message":"serve would refuse gradium/phonon-4.5m-en-9voices: incomplete snapshot"}"#,
+                #"{"event":"complete","backend":"phonon","model":"phonon-4.5m","cached":false,"size_bytes":10}"#,
+            ], for: .phonon4_5M)
+        do {
+            try await manager.install(.phonon4_5M, mode: .model).consume { _ in }
+            Issue.record("a refused download finished as a success")
+        } catch let error as InstallError {
+            #expect(error.stage == .model)
+            #expect(error.message.contains("incomplete snapshot"), "\(error.message)")
+        }
+    }
+
+    /// Only an explicit `cached:false` fails: a `complete` that says `true`, or omits it, is a success.
+    @Test func aCompleteEventThatDoesNotSayNotCachedSucceeds() async throws {
+        for complete in [
+            #"{"event":"complete","backend":"phonon","model":"phonon-4.5m","cached":true,"size_bytes":10}"#,
+            #"{"event":"complete","backend":"phonon","model":"phonon-4.5m","size_bytes":10}"#,
+        ] {
+            let manager = try await Self.fakePrefetch([complete], for: .phonon4_5M)
+            try await manager.install(.phonon4_5M, mode: .model).consume { _ in }
+        }
     }
 
     /// A built environment as `install` leaves it: an executable python and the marker.
@@ -2543,6 +2590,21 @@ final class ConcurrencyGauge: @unchecked Sendable {
         #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: "phonon-q8"), port: 9365) == nil)
         #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: "phonon-q8"), port: 9367) == nil)
         #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: "phonon-q4"), port: 9366) == nil)
+        // The gated small models answer to their own alias on their own port only: neither the repo
+        // id they fetched, nor a sibling's alias, nor their alias on another Phonon port.
+        let small: [(Service, String, String)] = [
+            (.phonon6_8M, "phonon-6.8m", "gradium/phonon-6.8m-en"),
+            (.phonon13_3M, "phonon-13.3m", "gradium/phonon-13.3m-en"),
+            (.phonon4_5M, "phonon-4.5m", "gradium/phonon-4.5m-en-9voices"),
+        ]
+        for (service, alias, repo) in small {
+            let port = service.info.port
+            #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: alias), port: port)?.service == service, "\(service)")
+            #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: repo), port: port) == nil, "\(service)")
+            for other in Service.phonon.variants where other != service {
+                #expect(try HelloFixtures.match(HelloFixtures.json(name: "phonon", model: alias), port: other.info.port) == nil, "\(alias) on \(other)")
+            }
+        }
     }
 
     @Test func whisperVariantsAllReportMlx() throws {

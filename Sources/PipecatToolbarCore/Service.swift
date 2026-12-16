@@ -25,6 +25,9 @@ public enum Service: String, CaseIterable, Identifiable, Sendable, Codable {
     case phonon
     case phononQ8 = "phonon_q8"
     case phononQ4 = "phonon_q4"
+    case phonon6_8M = "phonon_6_8m"
+    case phonon13_3M = "phonon_13_3m"
+    case phonon4_5M = "phonon_4_5m"
     case pocketTTS = "pocket_tts"
     case qwen3TTS = "qwen3_tts"
     case voxtralTTS = "voxtral_tts"
@@ -53,7 +56,7 @@ public enum Service: String, CaseIterable, Identifiable, Sendable, Codable {
     /// The family default whose environment and server backend this service uses.
     public var family: Service {
         switch self {
-        case .phononQ8, .phononQ4: .phonon
+        case .phononQ8, .phononQ4, .phonon6_8M, .phonon13_3M, .phonon4_5M: .phonon
         case .whisperLargeV3, .whisperMedium, .whisperSmall, .whisperBase, .whisperTiny: .whisper
         case .kyutai2B: .kyutai
         case .cohereNano: .cohere
@@ -120,7 +123,8 @@ public enum ModelSource: Equatable, Sendable {
     /// Nothing to download (tone, Apple Speech).
     case none
     /// Weights in the shared Hugging Face cache. `alias` is the backend's `--model` alias for
-    /// this repo (Phonon's `phonon-q8` / `phonon-q4`), which the server also reports as its model.
+    /// this repo (Phonon's `phonon-q8` / `phonon-q4` / `phonon-6.8m` / `phonon-13.3m` / `phonon-4.5m`), which the
+    /// server also reports as its model.
     case hub(repo: String, alias: String? = nil)
     /// Weights the backend fetches itself, outside the Hugging Face cache, named by a backend
     /// model spec (Moonshine's `medium-streaming@en`).
@@ -229,7 +233,7 @@ public struct ServiceInfo: Sendable, Equatable {
     }
     /// The LaunchAgent a `just` recipe installs for this family's default entry, if any:
     /// `pipecat.tts-server.<backend>` for every TTS backend (tone included) and
-    /// `pipecat.stt-server[.<engine>]` for the STT families. Variants (Phonon q8/q4,
+    /// `pipecat.stt-server[.<engine>]` for the STT families. Variants (Phonon q8/q4/6.8M/13.3M/4.5M,
     /// Whisper sizes, Kyutai 2.6B, Cohere Nano) and Apple Speech have none.
     public var launchdLabel: String? {
         switch kind {
@@ -289,11 +293,11 @@ public struct ServiceInfo: Sendable, Equatable {
     /// environment, its own port and model.
     func variant(
         _ service: Service, name: String, label: String, detail: String, port: Int,
-        model: ModelSource, tagline: String? = nil
+        model: ModelSource, tagline: String? = nil, licence: WeightsLicence? = nil
     ) -> ServiceInfo {
         ServiceInfo(
             service: service, kind: kind, expectedBackendName: expectedBackendName, displayName: name, tagline: tagline ?? self.tagline, runtime: runtime,
-            port: port, model: model, licence: licence, streaming: streaming,
+            port: port, model: model, licence: licence ?? self.licence, streaming: streaming,
             symbol: symbol, variantLabel: label, variantDetail: detail)
     }
 }
@@ -302,7 +306,7 @@ public enum ServiceCatalog {
     public static let host = "127.0.0.1"
 
     /// Pins for the STT engines' environments (verified together).
-    public static let sttServerRequirement = "pipecat-local-stt-server==0.7.0"
+    public static let sttServerRequirement = "pipecat-local-stt-server==0.7.2"
 
     public static let all: [ServiceInfo] = Service.allCases.map(info(for:))
 
@@ -324,6 +328,16 @@ public enum ServiceCatalog {
         "CohereLabs/cohere-transcribe-2.0-nano": "bb5db01cc62986c11ea68c7e141ca95a262cc35b",
     ]
 
+    /// The Hub commit `tts_server.backends.phonon` pins each Phonon repo to (`_REVISION_PINS`),
+    /// which `prefetch` fetches. `python_tests/test_macos_catalog_drift.py` compares the snapshot
+    /// table, so a moved pin fails there.
+    public static let phononRevisions: [String: String] = [
+        "gradium/phonon-31m-en": "52433c46975bfa13144c56204c9f4ee1c5b148aa",
+        "gradium/phonon-4.5m-en-9voices": "36894c6cb669fb9ee6cd6c733a019f0263dd7962",
+        "gradium/phonon-6.8m-en": "eaeeb489e98d5e6f22cff7cfd5c6d47ca3589b7f",
+        "gradium/phonon-13.3m-en": "69ad221909af44d07c33103d381fa853b632d3d7",
+    ]
+
     /// Every Hugging Face snapshot the install's model step downloads for `service`:
     /// TTS mirrors `prefetch_specs(model)` in the backend module (run with the app's
     /// `--model`, no `PIPECAT_TTS_PHONON_VOICES`), STT the upstream `python -m stt_server prefetch --backend <b> --model <repo>`
@@ -334,7 +348,7 @@ public enum ServiceCatalog {
         guard let repo = info(for: service).hubRepo else { return [] }
         switch service.family {
         case .phonon:
-            return [HubSnapshot(repo: repo, revision: "52433c46975bfa13144c56204c9f4ee1c5b148aa")]
+            return [HubSnapshot(repo: repo, revision: phononRevisions[repo])]
         case .pocketTTS:
             return [
                 HubSnapshot(repo: repo),
@@ -399,6 +413,24 @@ public enum ServiceCatalog {
             info(for: .phonon).variant(
                 .phononQ4, name: "Phonon 4-bit", label: "4-bit", detail: "Smallest, some quality loss",
                 port: 9367, model: .hub(repo: "gradium/phonon-31m-en", alias: "phonon-q4"))
+        // The small checkpoints are gated on the Hub (accept the terms, then `hf auth login` or
+        // `HF_TOKEN`) and CC-BY-NC-4.0, full precision only. 6.8M and 13.3M advertise one voice;
+        // 4.5M has nine named ones.
+        case .phonon6_8M:
+            info(for: .phonon).variant(
+                .phonon6_8M, name: "Phonon 6.8M", label: "6.8M", detail: "Smaller model; gated on Hugging Face",
+                port: 9368, model: .hub(repo: "gradium/phonon-6.8m-en", alias: "phonon-6.8m"),
+                tagline: "Smaller Phonon model, gated", licence: .ccByNC)
+        case .phonon13_3M:
+            info(for: .phonon).variant(
+                .phonon13_3M, name: "Phonon 13.3M", label: "13.3M", detail: "Smaller model; gated on Hugging Face",
+                port: 9369, model: .hub(repo: "gradium/phonon-13.3m-en", alias: "phonon-13.3m"),
+                tagline: "Smaller Phonon model, gated", licence: .ccByNC)
+        case .phonon4_5M:
+            info(for: .phonon).variant(
+                .phonon4_5M, name: "Phonon 4.5M", label: "4.5M", detail: "Nine named voices; gated on Hugging Face",
+                port: 9370, model: .hub(repo: "gradium/phonon-4.5m-en-9voices", alias: "phonon-4.5m"),
+                tagline: "Phonon with nine named voices, gated", licence: .ccByNC)
         case .pocketTTS:
             ServiceInfo(
                 service: .pocketTTS, kind: .tts, expectedBackendName: "pocket_tts", displayName: "Pocket TTS", tagline: "Kyutai's small streaming model",
@@ -436,7 +468,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .whisper, kind: .stt, expectedBackendName: "mlx", displayName: "Whisper", tagline: "OpenAI's speech recognition on MLX",
                 runtime: .sttHelper(
-                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.7.0", "mlx-whisper==0.4.3"]),
+                    engine: "whisper", requirements: ["pipecat-local-stt-server[mlx]==0.7.2", "mlx-whisper==0.4.3"]),
                 port: 9565, model: .hub(repo: "mlx-community/whisper-large-v3-turbo"), licence: .mit,
                 streaming: false, symbol: "waveform.and.mic",
                 variantLabel: "Large v3 Turbo", variantDetail: "Fast and accurate")
@@ -475,14 +507,14 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .parakeet, kind: .stt, expectedBackendName: "parakeet", displayName: "Parakeet",
                 tagline: "NVIDIA's fast multilingual recognition",
-                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.7.0"]),
+                runtime: .sttHelper(engine: "parakeet", requirements: ["pipecat-local-stt-server[parakeet]==0.7.2"]),
                 port: 9765, model: .hub(repo: "mlx-community/parakeet-tdt-0.6b-v3"), licence: .ccBy4,
                 streaming: false, symbol: "hare")
         case .nemotron:
             ServiceInfo(
                 service: .nemotron, kind: .stt, expectedBackendName: "nemotron", displayName: "Nemotron",
                 tagline: "NVIDIA's multilingual speech recognition model",
-                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.7.0"]),
+                runtime: .sttHelper(engine: "nemotron", requirements: ["pipecat-local-stt-server[nemotron]==0.7.2"]),
                 port: 9865, model: .hub(repo: "mlx-community/nemotron-3.5-asr-streaming-0.6b"), licence: .other,
                 streaming: false, symbol: "brain")
         case .moonshine:
@@ -492,7 +524,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .moonshine, kind: .stt, expectedBackendName: "moonshine", displayName: "Moonshine",
                 tagline: "Small, fast English recognition",
-                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.7.0"]),
+                runtime: .sttHelper(engine: "moonshine", requirements: ["pipecat-local-stt-server[moonshine]==0.7.2"]),
                 port: 9965, model: .backendManaged(spec: "medium-streaming@en"), licence: .mit, streaming: false,
                 symbol: "moon.stars")
         case .cohere:
@@ -502,7 +534,7 @@ public enum ServiceCatalog {
             ServiceInfo(
                 service: .cohere, kind: .stt, expectedBackendName: "cohere", displayName: "Cohere Transcribe",
                 tagline: "Multilingual recognition, 14 languages",
-                runtime: .sttHelper(engine: "cohere", requirements: ["pipecat-local-stt-server[cohere]==0.7.0"]),
+                runtime: .sttHelper(engine: "cohere", requirements: ["pipecat-local-stt-server[cohere]==0.7.2"]),
                 port: 10065, model: .hub(repo: "CohereLabs/cohere-transcribe-2.0"), licence: .apache2,
                 streaming: false, symbol: "globe",
                 variantLabel: "2B", variantDetail: "More accurate")

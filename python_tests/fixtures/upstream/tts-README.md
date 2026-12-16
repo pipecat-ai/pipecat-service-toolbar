@@ -77,9 +77,7 @@ from tts_server.client import TTSClient
 
 
 async def main(socket_path, timeout=60):
-    client = TTSClient(
-        socket_path=socket_path, auth_token=os.environ.get("TTS_WS_TOKEN")
-    )
+    client = TTSClient(socket_path=socket_path, auth_token=os.environ.get("TTS_WS_TOKEN"))
     pcm = bytearray()
     try:
         async with asyncio.timeout(timeout):
@@ -139,11 +137,12 @@ The package ships runtime code, not model weights. Weights download on first
 | `dia` | `dia` | no | `mlx-community/Dia-1.6B-fp16` | Apache-2.0 |
 | `qwen3_tts` | `qwen3_tts` | yes | `mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16` | `apache-2.0` model-card tag; no LICENSE file in the repo |
 | `fish_tts` | `fish_tts` | no | `mlx-community/fish-audio-s2-pro` | **Fish Audio Research License; non-commercial, separate commercial agreement required** |
-| `phonon` | `phonon` | yes | `gradium/phonon-31m-en` | Apache-2.0 for 31M weights, tokenizer and voices |
+| `phonon` | `phonon` | yes | `gradium/phonon-31m-en` | Apache-2.0 for the 31M weights, tokenizer and voices; `phonon-4.5m` / `phonon-6.8m` / `phonon-13.3m` are gated and CC-BY-NC-4.0 |
 
 Kokoro is the default commercial-safe backend. Voxtral TTS and Fish S2 Pro have
-restrictive non-commercial terms. Phonon's supported 31M model is Apache-2.0;
-the gated 40M siblings are CC-BY-NC-4.0 and are not supported here. These are
+restrictive non-commercial terms. Phonon's default 31M model is Apache-2.0;
+the optional `phonon-4.5m` / `phonon-6.8m` / `phonon-13.3m` models are gated and
+CC-BY-NC-4.0. The gated 40M siblings are not supported. These are
 documentation snapshots, not legal advice; re-check upstream terms before use.
 
 The
@@ -153,24 +152,11 @@ character limits, truncation guards, quantized aliases, and cancellation caveats
 
 ## macOS menu bar app
 
-[`macos/`](https://github.com/vr000m/pipecat-local-tts-server/tree/main/macos)
-contains **Pipecat Service Toolbar**, a native SwiftUI menu bar app that installs
-and runs every TTS backend plus local STT services on fixed loopback ports.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/vr000m/pipecat-local-tts-server/main/docs/images/service-toolbar-panel.png" alt="Pipecat Service Toolbar showing running Phonon TTS and Nemotron STT services" width="350">
-  <img src="https://raw.githubusercontent.com/vr000m/pipecat-local-tts-server/main/docs/images/service-toolbar-settings.png" alt="Pipecat Service Toolbar settings and quit menu" width="300">
-</p>
-
-```sh
-just app-open
-just app-install
-```
-
-The app restores wanted services, adopts matching external servers without
-owning them, and asks before quitting while a client is connected to a server
-it started. See the
-[macOS guide](https://github.com/vr000m/pipecat-local-tts-server/blob/main/macos/README.md).
+[Pipecat Service Toolbar](https://github.com/pipecat-ai/pipecat-service-toolbar)
+is the native menu bar app for installing and running local TTS and STT services.
+Its source, build/install commands, tests and release history now live in that
+repository. Existing app settings, installed environments and model caches are
+preserved by the move; see its [installation guide](https://github.com/pipecat-ai/pipecat-service-toolbar#quickstart).
 
 ## Running the server
 
@@ -247,7 +233,7 @@ reference scripts require a source checkout:
 - [Backends](https://github.com/vr000m/pipecat-local-tts-server/blob/main/docs/backends.md)
 - [Server operations](https://github.com/vr000m/pipecat-local-tts-server/blob/main/docs/operations.md)
 - [WebSocket protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/main/docs/protocol.md)
-- [macOS app](https://github.com/vr000m/pipecat-local-tts-server/blob/main/macos/README.md)
+- [macOS app](https://github.com/pipecat-ai/pipecat-service-toolbar)
 - [Profiling](https://github.com/vr000m/pipecat-local-tts-server/blob/main/scripts/profiling/README.md)
 - [Live smoke tests](https://github.com/vr000m/pipecat-local-tts-server/blob/main/tests/smoke/README.md)
 

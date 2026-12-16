@@ -16,9 +16,11 @@ Hugging Face cache overrides (`HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`), the
 Phonon derived cache and `MOONSHINE_VOICE_CACHE` keep their existing semantics.
 Do not reset, move or delete caches for this migration.
 
-The TTS wheel remains `pipecat_local_tts_server-0.9.1-py3-none-any.whl` and STT
-requirements remain 0.6.0 for that baseline. Their fingerprints still identify existing environments
-as ready. This guarantee covers the shipped baseline: app version 0.4.0, build 468, which
+The shipped baseline used `pipecat_local_tts_server-0.9.1-py3-none-any.whl` and STT
+requirements 0.6.0, and their fingerprints identified existing environments as ready. The current
+pins (TTS 0.10.1, STT 0.7.2) change the fingerprints, so existing environments refresh their
+packages on next start while models stay cached (see "Installed environments" below). The baseline
+guarantee covers: app version 0.4.0, build 468, which
 shipped as 0.9.1 under the old numbering (its bundle still reports 0.9.1), bundling TTS 0.9.1 and
 STT 0.6.0. An environment built by an earlier release, such
 as a Nemotron environment installed under STT 0.5.0, retains the existing package-refresh
@@ -119,7 +121,10 @@ the release the excerpt's name and header record, and the opt-in `PIPECAT_STT_SE
    entries names its path in the server repository as `source`, which is what the check reads).
    `just tts-fixtures-check <path>` (run in CI, as in step 2) exits non-zero until every file
    matches (the contract as canonical JSON, so a change of a value's type counts).
-5. Run `just app-test`, `uv run pytest` and `just app-build`. `RepositoryMigrationTests` then
+5. When the server's Phonon revision pins (`_REVISION_PINS` in `tts_server/backends/phonon.py`)
+   change, update `phononRevisions` in `Sources/PipecatToolbarCore/Service.swift` to match;
+   `python_tests/test_macos_catalog_drift.py` compares the table with the server.
+6. Run `just app-test`, `uv run pytest` and `just app-build`. `RepositoryMigrationTests` then
    fails (see below).
 
 **STT** (`pipecat-local-stt-server`):
@@ -150,8 +155,8 @@ the wheel filename in `server-pins/tts/wheel.json`; STT: each engine's requireme
 stay cached). `RepositoryMigrationTests` fails with "Existing environment would refresh" for
 every affected service: that is the signal. Its fixture
 (`Tests/PipecatServiceToolbarTests/Fixtures/pre-extraction-environments.json`) is a record of
-what is installed today (the shipped baseline, its STT rows moved to the current 0.7.0 pin), and every row must be ready under
-the current pins. Change it only when that refresh is intended: replace the affected rows with
+what is installed today (the shipped baseline, its TTS and STT rows moved to the current 0.10.1 and 0.7.2 pins, with a row per
+service added since), and every row must be ready under the current pins. Change it only when that refresh is intended: replace the affected rows with
 the fingerprints the new build writes (never add rows beside the old ones, which would then
 fail) and say in the changelog that existing environments will refresh.
 

@@ -103,7 +103,7 @@ These recipes run the same `prefetch --json --check` and
 `serve --supervised` commands the app builds, with its environment, on an ephemeral
 port: `ready`, a TCP synthesis, busy-port `EADDRINUSE`, and the stdin-EOF stop. Pass
 `--python <service env>/bin/python` to test an environment the app installed. See
-[tests/smoke/README.md](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/tests/smoke/README.md#app-path-supervised_smokepy).
+[tests/smoke/README.md](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/tests/smoke/README.md#app-path-supervised_smokepy).
 
 ## Lifecycle and catalog changes
 

@@ -30,8 +30,34 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ## [Unreleased]
 
+### Added
+
+- Three gated Phonon models as variants of Phonon, each with its own port: 6.8M (9368), 13.3M (9369)
+  and 4.5M with nine named voices (9370). All three are CC-BY-NC-4.0. Accept each model's terms on
+  Hugging Face and run `hf auth login` (or launch the app with `HF_TOKEN` set) before the download.
+  The server pins each repo to a Hugging Face commit, so a download fetches a fixed snapshot.
+- Variant rows in Add Models show a licence badge when the variant's licence is restrictive, so the
+  three small Phonon models are marked as non-commercial before the download.
+
+### Changed
+
+- TTS server pin moves from 0.9.1 to 0.10.1 and STT server pin from 0.7.0 to 0.7.2. Existing
+  environments refresh their packages the next time they start; downloaded models stay cached. The
+  dependency constraints re-resolve for both (for example mlx-audio 0.6.12 for TTS and for the STT
+  Nemotron and Cohere engines, Pydantic 2.14 and `parakeet-mlx` 0.8.2 for STT).
+- Phonon 8-bit and 4-bit convert their cached weights once more after the move, without downloading
+  anything: the converted copy is keyed by the mlx-audio version (0.6.1 to 0.6.12). The server does
+  it at the next start, or the panel shows "Model missing" with Resume Download, which does it. The
+  previous converted copies (about 100 MB) stay in `~/.cache/pipecat-tts-server/phonon` (under
+  `$XDG_CACHE_HOME/pipecat-tts-server/phonon` instead when you set it) until you delete them;
+  Delete Everything does not remove them once the packages have refreshed.
+
 ### Fixed
 
+- A model download that exits cleanly but ends with `complete` reporting `cached: false` (a server
+  hook says the downloaded files are unusable) now fails the model step, with the server's warning as
+  the reason, instead of finishing as a successful install. The pinned TTS server does not send this
+  today; it is a guard on the supervised contract's `cached` field.
 - An environment whose packages are being replaced is marked outdated before the install starts. A
   quit or crash during a refresh (for example the 0.6.0 to 0.7.0 STT move) no longer leaves the old
   fingerprint on a half-updated environment, which an older Toolbar build would have trusted and

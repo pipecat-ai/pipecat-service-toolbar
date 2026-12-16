@@ -110,7 +110,7 @@ a quit, Cancel or crash cut short reads as outdated too.
 ### Variants
 
 A family can list several weights variants (Phonon full precision, 8-bit and
-4-bit; Whisper Turbo to Tiny; Kyutai 1B and 2.6B). Each is a `Service` case with
+4-bit, and the gated 4.5M, 6.8M and 13.3M models; Whisper Turbo to Tiny; Kyutai 1B and 2.6B). Each is a `Service` case with
 its own port (the family's port + 1, 2, ...), log and state, so siblings run side
 by side. They share the family's venv (`envs/<family>`) and server backend; a
 variant only adds `--model` (`phonon-q8`, a Whisper repo) to `prefetch` and
@@ -121,8 +121,8 @@ sibling's install or Cancel changes its marker, so its builder stays installed.
 Installing a
 second variant downloads only its weights. Installs and removals on one family
 are serialized. Deleting a variant keeps the files an installed sibling still
-uses (Phonon's variants share one Hugging Face repo; the 8-bit and 4-bit
-conversions are their own), and the venv goes with the last variant; a
+uses (Phonon's full precision, 8-bit and 4-bit share one Hugging Face repo and the 8-bit and 4-bit
+conversions are their own; the 4.5M, 6.8M and 13.3M models each have a repo of their own), and the venv goes with the last variant; a
 `.backendManaged` service keeps its weights (see [Model source](#model-source)). In Add
 Models, a family's uninstalled variants share one row that expands to list them;
 once installed, each is an ordinary row.
@@ -137,7 +137,7 @@ wire). Every other policy is read off those two, and no call site re-derives the
 | Case | Entries | Weights |
 |---|---|---|
 | `.none` | tone, Apple Speech | nothing to download |
-| `.hub(repo:alias:)` | every other TTS and STT entry | the shared Hugging Face cache; `alias` is the backend's `--model` alias (Phonon `phonon-q8` / `phonon-q4`) |
+| `.hub(repo:alias:)` | every other TTS and STT entry | the shared Hugging Face cache; `alias` is the backend's `--model` alias (Phonon `phonon-q8` / `phonon-q4` / `phonon-4.5m` / `phonon-6.8m` / `phonon-13.3m`) |
 | `.backendManaged(spec:)` | Moonshine (`medium-streaming@en`), STT only | fetched by the backend from its own CDN into `~/Library/Caches/moonshine_voice` (moonshine-voice 0.1.6 `get_cache_dir`: `MOONSHINE_VOICE_CACHE`, else `platformdirs.user_cache_dir("moonshine_voice")`), outside the Hugging Face cache |
 
 - **Delete** (`weightsLocation`: `.none`, `.hubCache(repo:)`, `.backendManaged`):
@@ -408,7 +408,7 @@ during the alert.
   running ("Quit" when `ServiceCounts.owned == 0`, else "Stop All & Quit"), and waits
   for the discovery pass it cancels (`SerialPass`), so no probe or owner lookup
   outlives the app.
-- **STT pin.** STT is app-started through `pipecat-local-stt-server==0.7.0`, the current
+- **STT pin.** STT is app-started through `pipecat-local-stt-server==0.7.2`, the current
   pin; an STT server on another version is adopted by hello only.
 - **Beside LaunchAgents.** The server repositories' `just tts-install` and `just stt-*` agents use the same
   ports, so they show as External; the source line is the agent's label when
@@ -482,14 +482,14 @@ Every Python server, and the native server, follows one contract.
 
 `tts_server` implements this natively (`serve --supervised`,
 `tts_server/supervise.py`). The STT engines get it from the upstream
-`pipecat-local-stt-server==0.7.0` CLI (`python -m stt_server serve --supervised`,
-`prefetch --json`); 0.7.0 is the current installation pin, and the app no longer wraps
+`pipecat-local-stt-server==0.7.2` CLI (`python -m stt_server serve --supervised`,
+`prefetch --json`); 0.7.2 is the current installation pin, and the app no longer wraps
 `stt_server`. An STT server on another version is adopted by its hello but never
 app-started.
 
 ## Protocols
 
-- **TTS.** The upstream [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/docs/protocol.md), at the bundled release's source commit. Clients send JSON text, then commit.
+- **TTS.** The upstream [TTS server protocol](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/docs/protocol.md), at the bundled release's source commit. Clients send JSON text, then commit.
   Audio streams back as base64 pcm16 deltas at the model's rate. The app's
   `TTSClient` plays it through `AVAudioEngine`, coalescing 20 ms frames into
   100 ms buffers. A Try it request's whole lifecycle is one pure reducer,
@@ -511,7 +511,7 @@ app-started.
   - Stop after the commit sends `response.cancel` behind it (a cancel before the
     commit is a no-op, and the commit would hold the connection's one in-flight
     slot), and the stopped request stays `cancelling` until the server answers;
-    a Speak meanwhile waits for that ([TTS session lifecycle, §3](https://github.com/vr000m/pipecat-local-tts-server/blob/78823eeabf1f36c464243af1bd41b879d058c028/docs/protocol.md#3-session-lifecycle)). So requests are serial
+    a Speak meanwhile waits for that ([TTS session lifecycle, §3](https://github.com/vr000m/pipecat-local-tts-server/blob/71474b4af34ca20cb460fbdf20a8ca996a1f2732/docs/protocol.md#3-session-lifecycle)). So requests are serial
     on the wire and at most one commit is ever unanswered.
   - Each frame carries an `event_id` (`tryit-N.clear`, `tryit-N.append`,
     `tryit-N`); the server echoes it as `previous_event_id` on
@@ -543,7 +543,7 @@ app-started.
   The upstream TTS protocol states the wire rules a reused connection must keep (clear
   after an abandoned refusal, cancel only after the commit it stops); clearing
   before every request, as Try it does, is the SHOULD it recommends.
-- **STT.** The upstream [STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.0/docs/protocol.md), at the app's pinned 0.7.0 release.
+- **STT.** The upstream [STT server protocol](https://github.com/vr000m/pipecat-local-stt-server/blob/v0.7.2/docs/protocol.md), at the app's pinned 0.7.2 release.
   Clients send binary pcm16 at 16 kHz mono, then `input_audio_buffer.commit`.
   The reply is `…transcription.delta` followed by `…completed`.
   `STTWebSocketServer` covers the full event set:
@@ -609,10 +609,13 @@ leaves it running).
   installed variant; otherwise only the variant's `.variants/<service>` record.
 - What Delete Everything deletes: every repo the variant's offline check names
   (cached or partial) plus its model repo and derived weights, minus anything an
-  installed sibling's check names (Phonon's variants share the model and voices
-  repos). A sibling whose check gives no answer (it failed, or quit stopped it)
+  installed sibling's check names (Phonon's full precision, 8-bit and 4-bit share the model and
+  voices repos). A sibling whose check gives no answer (it failed, or quit stopped it)
   keeps every candidate folder. Only folders inside the model roots are
-  deleted.
+  deleted. Derived weights are tracked only for the quantized Phonon variants. After a package
+  refresh the offline check reports only the conversion keyed to the new mlx-audio version, so a
+  conversion keyed to an older version is not discovered and stays on disk (see the changelog).
+  Before the refresh, the check still finds the old conversion.
 - Leftovers are reported, never silent: a folder kept for an unanswered
   sibling, one the deletion guard refuses, or one that can't be deleted fails
   the removal with `RemovalError` ("Couldn't remove", listing each path), after
@@ -712,17 +715,20 @@ the bare file name.
   requirement in `Service.swift`, regenerate them (network needed):
   `uv run python scripts/compile_stt_constraints.py`. The recorded TTS constraints were exported from the source server lockfile
   with `--no-hashes`; the wheel itself is SHA-256 pinned.
-- **STT weights are pinned upstream, not by the app.** `pipecat-local-stt-server` 0.7.0
+- **STT weights are pinned upstream, not by the app.** `pipecat-local-stt-server` 0.7.2
   pins the default models (Whisper large-v3-turbo, Kyutai 1B, Parakeet, Nemotron, Cohere 2B) and Cohere Nano to
   a recorded Hub commit in code (`PINNED_REVISIONS`); `prefetch --json` `start`/`check`
   events carry that `revision` (null for any other `--model`, which follows `main`). It has
   no revision flag, so the app passes none; the app's own size estimate
   (`ServiceCatalog.snapshots(for:)`) reads the same commits (`sttPinnedRevisions`, drift-tested
   against the recorded upstream excerpt) and `main` for any other model.
-- **TTS weights.** Two snapshots are pinned to a commit, the same pins the backend
+- **TTS weights.** Two sets of snapshots are pinned to a commit, the same pins the backend
   modules pass (`ServiceCatalog.snapshots(for:)`, drift-tested against
-  `prefetch_specs(model)`): Phonon's weights and Pocket TTS's voice embeddings
-  (`kyutai/pocket-tts-without-voice-cloning`). Every other TTS repo, Pocket TTS's
+  `prefetch_specs(model)`). The server pins the Phonon family's four Hub repos (the full-precision model
+  and the 4.5M, 6.8M and 13.3M variants) in `_REVISION_PINS` and picks the download revision itself.
+  `ServiceCatalog.phononRevisions` mirrors those pins for the download-size estimate, and a lean
+  drift test compares the table with the server. Pocket TTS's voice embeddings
+  (`kyutai/pocket-tts-without-voice-cloning`) are pinned too. Every other TTS repo, Pocket TTS's
   model and Dia's codec included, follows `main`.
 - **Fingerprints.** Neither TTS weight pin is part of
   `Tools.fingerprint(for:)` (the TTS wheel name, or an STT engine's requirement
@@ -758,11 +764,15 @@ the opt-in `-k verbatim` run), Moonshine's real 0.6.0 `prefetch` output
 (`python_tests/fixtures/stt_prefetch_*_moonshine_*.jsonl`: `--check` on an empty and a full cache,
 and a fetch with the weights cached; its rows name a synthetic `moonshine-voice/<arch>-<lang>`
 repo and a path outside the Hugging Face cache, and the Swift tests replay them through
-`cacheStatus` and `remove`), and a verbatim excerpt of the 0.7.0 source
-(`python_tests/fixtures/stt_server_0.7.0_source.txt`: its `CODE_*` error codes and backend
+`cacheStatus` and `remove`), and a verbatim excerpt of the 0.7.2 source
+(`python_tests/fixtures/stt_server_0.7.2_source.txt`: its `CODE_*` error codes and backend
 registry, checked against the live package too where it is importable). The test also
 checks the Swift decoder (`ServerCLIEvent`), the error codes (`SupervisedErrorCode`, the
 union of both emitters' lists) and the stt wire rate (`STTWire.rate`) against the contract.
+
+A `prefetch` that exits 0 but ends with `complete` reporting `cached: false` fails the model step
+(`EnvironmentManager.prefetch`), with the last `warning` event as the reason. The pinned TTS server
+does not send this today; the check guards the contract's `cached` field.
 
 ## Testing
 
@@ -771,7 +781,7 @@ union of both emitters' lists) and the stt wire rate (`STTWire.rate`) against th
 | Swift unit (`swift test`) | Line splitting, event decoding, PCM conversion and the one stt wire format, catalog ports and copy strings, variant commands, shared environments and deletion sets, the deletion roots (on disk, with symlinked leaves, backend directories and roots), logo parsing, `Subprocess` stdin and kill handling, exit-after-drain ordering and its lifecycle table (launch failure, stop before launch, descendants that obey or ignore SIGTERM), install cancel (kill escalation, cancellation vs finish, a cancelled queued install, every install ending against the variant marker, every child ending against the family lock), no probes after quit, a removal during quit keeping what a sibling may use, a reaped child's reused pid never signalled, the Try it request machine over every (state, event) cell (`Fixtures/tts_request_machine_table.txt`) and over random interleavings against a model server with its invariants asserted, real server frames driving it (`Fixtures/tts_wire_frames.json`, which also holds the request frames the server was sent), the driver's silence timeout, the lifecycle reducer's whole state space (every event against every phase, with the server current or replaced, Stop or removal under way, and quit under way) and its exits against every phase, the driver's start/ready/stop, late ready, ready timeout and supervised error, and quit during an Apple Speech install, download-size filters and pins, seamless resampling, `STTWebSocketServer` round trip, busy port, Origin rejection, stop during startup, connections outliving the server, the connection cap and one-at-a-time decodes, the unread-reply cap, which processes get `HF_TOKEN`. |
 | Live tone (needs `.venv`) | A supervised tone server, `TTSClient` speak (no `Origin` header, so no 403); `TTSRequestDriver` on one connection through a normal request, a busy refusal then retry, Stop mid-flight, Stop between append and commit, a refused voice and a dropped connection (reconnecting), and Stop while connecting. |
 | End-to-end (`PIPECAT_TOOLBAR_E2E=1`) | Real installs of tone, phonon, Phonon 8-bit beside phonon, Whisper Tiny, Kyutai, Parakeet (needs `ffmpeg`), Nemotron and Moonshine (Cohere is not in this run yet) against the built bundle, then serve and use each. |
-| Python (`uv run pytest`) | Compatibility checks against the installed pinned TTS package and recorded upstream fixtures: `test_macos_catalog_drift.py` parses `Service.swift` (one parser, `python_tests/_macos_catalog.py`, variants included) and checks its backend names, ports (unique across variants), default model repos, streaming flags, Phonon `--model` aliases and the download-size snapshot table (against `prefetch_specs(model)`) against the installed TTS package and `python_tests/fixtures/upstream/tts-justfile`, and checks the Try it wire fixture against a live tone server; the upstream README is recorded in `python_tests/fixtures/upstream/tts-README.md` for app-recipe checks; `test_supervised_contract.py` runs the TTS server on stub inputs and replays recorded `stt_server` 0.6.0 lines (`python_tests/fixtures/stt_supervised_lines.jsonl`), checking every JSON line, per-emitter error code (`ModelInvalidError` is STT-only; the STT list equals the `CODE_*` set of a verbatim 0.7.0 source excerpt, `python_tests/fixtures/stt_server_0.7.0_source.txt`, which also backs the STT backend names and default models in the catalog drift test), the Swift decoder's keys and `STTWire.rate` against `docs/supervised-contract.json`, and the STT constraints against each engine's requirements. |
+| Python (`uv run pytest`) | Compatibility checks against the installed pinned TTS package and recorded upstream fixtures: `test_macos_catalog_drift.py` parses `Service.swift` (one parser, `python_tests/_macos_catalog.py`, variants included) and checks its backend names, ports (unique across variants), default model repos, streaming flags, Phonon `--model` aliases and the download-size snapshot table (against `prefetch_specs(model)`) against the installed TTS package and `python_tests/fixtures/upstream/tts-justfile`, and checks the Try it wire fixture against a live tone server; the upstream README is recorded in `python_tests/fixtures/upstream/tts-README.md` for app-recipe checks; `test_supervised_contract.py` runs the TTS server on stub inputs and replays recorded `stt_server` 0.6.0 lines (`python_tests/fixtures/stt_supervised_lines.jsonl`), checking every JSON line, per-emitter error code (`ModelInvalidError` is STT-only; the STT list equals the `CODE_*` set of a verbatim 0.7.2 source excerpt, `python_tests/fixtures/stt_server_0.7.2_source.txt`, which also backs the STT backend names and default models in the catalog drift test), the Swift decoder's keys and `STTWire.rate` against `docs/supervised-contract.json`, and the STT constraints against each engine's requirements. |
 | Visual (`--snapshot <dir>`) | Renders every page in light and dark from sample states. |
 
 ## Security notes
@@ -791,9 +801,11 @@ union of both emitters' lists) and the stt wire rate (`STTWire.rate`) against th
   - The TTS wheel is SHA-256 pinned and its dependencies follow `server-pins/tts/constraints.txt`;
     STT packages are hash-pinned to the last
     transitive dependency (see Pins).
-  - Phonon's weights and Pocket TTS's voice embeddings are pinned to a commit.
+  - The server pins the Phonon family's four Hub repos (mirrored in
+    `ServiceCatalog.phononRevisions` for the size estimate) and Pocket TTS's voice embeddings
+    to a commit.
     Other TTS repos (Dia's codec included) follow `main`; the default STT models are
-    pinned by upstream 0.7.0 itself and other STT models follow `main`.
+    pinned by upstream 0.7.2 itself and other STT models follow `main`.
   - Moonshine's weights are fetched from `download.moonshine.ai` by `moonshine-voice`,
     which checks each file by size and CRC32C against a manifest in its native
     library. That catches corruption, not tampering: their integrity rests on TLS

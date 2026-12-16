@@ -36,6 +36,9 @@ enum HelloFixtures {
         Reported(service: .phonon, name: "phonon", model: "gradium/phonon-31m-en", rate: 24000),
         Reported(service: .phononQ8, name: "phonon", model: "phonon-q8", rate: 24000),
         Reported(service: .phononQ4, name: "phonon", model: "phonon-q4", rate: 24000),
+        Reported(service: .phonon6_8M, name: "phonon", model: "phonon-6.8m", rate: 24000),
+        Reported(service: .phonon13_3M, name: "phonon", model: "phonon-13.3m", rate: 24000),
+        Reported(service: .phonon4_5M, name: "phonon", model: "phonon-4.5m", rate: 24000),
         Reported(service: .pocketTTS, name: "pocket_tts", model: "mlx-community/pocket-tts", rate: 24000),
         Reported(
             service: .qwen3TTS, name: "qwen3_tts", model: "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16",
@@ -59,7 +62,7 @@ enum HelloFixtures {
             rate: 16000),
         // `backend.model` is the spec verbatim (`MoonshineBackend.model`, default `DEFAULT_MOONSHINE_MODEL`, STT 0.6.0).
         Reported(service: .moonshine, name: "moonshine", model: "medium-streaming@en", rate: 16000),
-        // `backend.model` is the Hub repo id (`CohereBackend.model`, STT 0.7.0); Nano is `--model` of the same backend.
+        // `backend.model` is the Hub repo id (`CohereBackend.model`, STT 0.7.2); Nano is `--model` of the same backend.
         Reported(service: .cohere, name: "cohere", model: "CohereLabs/cohere-transcribe-2.0", rate: 16000),
         Reported(service: .cohereNano, name: "cohere", model: "CohereLabs/cohere-transcribe-2.0-nano", rate: 16000),
     ]

@@ -590,8 +590,10 @@ public actor EnvironmentManager {
         let err = Task {
             for await line in sub.stderr { tail.append(line); emit(.log(line)) }
         }
-        let outcome = Task { () -> ServerCLIEvent? in
+        let outcome = Task { () -> (failure: ServerCLIEvent?, refusal: String?) in
             var failure: ServerCLIEvent?
+            var lastWarning: String?
+            var refusal: String?
             var progress = DownloadProgress(repo: backend.info.displayModel ?? "")
             for await line in sub.stdout {
                 guard let event = ServerCLIEvent.parse(line) else {
@@ -611,24 +613,34 @@ public actor EnvironmentManager {
                 case "convert" where event.state == "start":
                     emit(.stage(.converting))
                 case "warning":
+                    lastWarning = event.message
                     emit(.warning(event.message ?? "A model file could not be downloaded."))
+                case "complete" where event.cached == false:
+                    // Exit 0, but the server says these weights are unusable (a warning just before it
+                    // may say why): not an install that finished. The pinned TTS server does not send
+                    // this today. That warning-then-complete order is not part of the supervised
+                    // contract and `complete` has no message, hence the fallback.
+                    refusal = lastWarning ?? "the server would not accept the downloaded files"
                 case "error":
                     failure = event
                 default:
                     break
                 }
             }
-            return failure
+            return (failure, refusal)
         }
         let status = await waitForExit(sub, readers: [Task { _ = await outcome.value }, err])
         // The pipes closed, or the drain limit passed: a cancelled reader ends at once.
         outcome.cancel()
-        let failure = await outcome.value
+        let (failure, refusal) = await outcome.value
         try Task.checkCancellation()
         if shuttingDown { throw CancellationError() }
         guard status == 0 else {
             let message = failure?.message ?? tail.lines.last ?? "exit status \(status)"
             throw InstallError(stage: .model, message: "Model download failed: \(message)", logTail: tail.lines)
+        }
+        if let refusal {
+            throw InstallError(stage: .model, message: "Model download failed: \(refusal)", logTail: tail.lines)
         }
     }
 

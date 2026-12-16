@@ -21,7 +21,10 @@ then **Start**. Right-click a running service to copy its URL or Pipecat snippet
   progress (with Cancel) until the model is starting, while nothing else in that category is
   active (an exception to the rule above).
 - **Add Models**: every model, by type, with Get, Start and download progress.
-  Python and model weights are fetched on first Get; nothing is bundled.
+  Python and model weights are fetched on first Get; nothing is bundled. The Phonon 4.5M, 6.8M and
+  13.3M models are gated: accept their terms on Hugging Face, then run `hf auth login` or launch the
+  app with `HF_TOKEN` set (see [Services and models](services.md#services)). A variant row shows a
+  licence badge when its licence is restrictive; the three small Phonon models show CC-BY-NC.
 - **Right-click** any service: **Copy URL**, **Copy Pipecat Service**,
   **Copy Environment Variables**, Start/Stop, **Delete Model…** (an External
   service gets the Copy items, Test and Show Details only). Deleting
@@ -78,7 +81,7 @@ then **Start**. Right-click a running service to copy its URL or Pipecat snippet
 - **Not discovered:** Unix sockets, servers on other ports, LAN endpoints. A
   server that needs a bearer token is not adopted (Start then reports the port busy
   because it wants a token); the app stores no token.
-- **STT pin.** The current pin is `pipecat-local-stt-server==0.7.0`: the app starts STT through
+- **STT pin.** The current pin is `pipecat-local-stt-server==0.7.2`: the app starts STT through
   its own CLI (`python -m stt_server serve --supervised`). An STT agent on another version
   is still adopted by its hello; the app only starts the pinned version.
 

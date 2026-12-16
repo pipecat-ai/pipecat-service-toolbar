@@ -39,11 +39,37 @@ import Testing
         #expect(HubSizes.size(fromTreeJSON: data, files: .allButDocs) == 6_020)
     }
 
+    /// A Phonon repo with no `phononRevisions` entry would be sized at `main`, not the server's pin.
+    @Test func everyPhononRepoHasAPinnedRevision() {
+        let phonon = Service.phonon.variants
+        #expect(phonon.count > 1)
+        for service in phonon {
+            let revision = ServiceCatalog.snapshots(for: service).first?.revision
+            #expect(revision?.count == 40, "\(service) is sized at main")
+        }
+    }
+
     /// The pinned revision is what gets sized, not `main`.
     @Test func treeURLUsesThePin() {
         let phonon = ServiceCatalog.snapshots(for: .phononQ8)
         #expect(phonon.count == 1)
-        #expect(HubSizes.treeURL(phonon[0])?.absoluteString.contains("/tree/52433c46975bfa13144c56204c9f4ee1c5b148aa?") == true)
+        // The table is the one place the pin lives; the server-side value is checked by
+        // python_tests/test_macos_catalog_drift.py, so this test does not restate it.
+        let pin = ServiceCatalog.phononRevisions["gradium/phonon-31m-en"]
+        #expect(pin?.count == 40 && phonon[0].revision == pin)
+        #expect(pin.map { HubSizes.treeURL(phonon[0])?.absoluteString.contains("/tree/\($0)?") == true } == true)
+        // Each gated small Phonon is sized at its own repo and pin, not the 31M's.
+        let small: [(Service, String)] = [
+            (.phonon6_8M, "gradium/phonon-6.8m-en"),
+            (.phonon13_3M, "gradium/phonon-13.3m-en"),
+            (.phonon4_5M, "gradium/phonon-4.5m-en-9voices"),
+        ]
+        for (service, repo) in small {
+            let snapshots = ServiceCatalog.snapshots(for: service)
+            let pin = ServiceCatalog.phononRevisions[repo]
+            #expect(snapshots.map(\.repo) == [repo] && snapshots.first?.revision == pin, "\(service)")
+            #expect(pin != nil && pin != phonon[0].revision, "\(service) shares the 31M's pin")
+        }
         let kokoro = ServiceCatalog.snapshots(for: .kokoro)
         #expect(HubSizes.treeURL(kokoro[0])?.absoluteString.hasSuffix("/tree/main?recursive=true") == true)
         // STT runs the upstream `prefetch`, which pins its default models: those are sized at
