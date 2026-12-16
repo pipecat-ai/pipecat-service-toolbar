@@ -612,7 +612,10 @@ leaves it running).
   installed sibling's check names (Phonon's full precision, 8-bit and 4-bit share the model and
   voices repos). A sibling whose check gives no answer (it failed, or quit stopped it)
   keeps every candidate folder. Only folders inside the model roots are
-  deleted.
+  deleted. Derived weights are tracked only for the quantized Phonon variants.
+  The gated 8M, 15M and 9-voice models build a compatibility view under
+  `~/.cache/pipecat-tts-server/phonon` (or `$XDG_CACHE_HOME`) that Delete
+  Everything does not remove; the CHANGELOG tells users to delete it by hand.
 - Leftovers are reported, never silent: a folder kept for an unanswered
   sibling, one the deletion guard refuses, or one that can't be deleted fails
   the removal with `RemovalError` ("Couldn't remove", listing each path), after
