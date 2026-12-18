@@ -56,6 +56,16 @@ public final class ServiceUsageSampler {
             counts: Dictionary(uniqueKeysWithValues: owners.keys.map { ($0, valid ? counts[$0] ?? .unknown : .unknown) }))
     }
 
+    /// Schedule from probe start. Skip missed ticks when a slow probe spans polling intervals.
+    public func nextPanelRefresh() -> ContinuousClock.Instant {
+        let current = instant()
+        guard let started else { return current + .seconds(2) }
+        let elapsed = started.duration(to: current)
+        let ticks = max(1, elapsed.components.seconds / 2)
+        let deadline = started + .seconds(ticks * 2)
+        return deadline < current ? deadline + .seconds(2) : deadline
+    }
+
     public func refresh() async -> ServiceUsageSnapshot {
         if let inFlight {
             await inFlight.value

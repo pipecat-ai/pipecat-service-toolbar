@@ -82,6 +82,18 @@ import Testing
         #expect(await probe.batches.count == 2)
     }
 
+    @Test func panelDeadlineSkipsTicksMissedDuringALongProbe() async {
+        let clock = Clock()
+        let start = clock.instant
+        let sampler = ServiceUsageSampler(instant: { clock.instant }, probe: { _ in
+            clock.advance(5.5)
+            return [8011: .known(0)]
+        })
+        sampler.setOwners([8011: 10])
+        _ = await sampler.refresh()
+        #expect(sampler.nextPanelRefresh() == start + .seconds(6))
+    }
+
     @Test func firstReadAfterSleepExpiresAndRefreshesTheSample() async {
         let clock = Clock()
         let probe = Probe()

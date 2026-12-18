@@ -49,10 +49,10 @@ flowchart LR
 | Audio | `AudioPlayer`, `TryItSession`, `STTTryItSession`, `AppleSpeech` | TTS playback, microphone and sample capture, SpeechAnalyzer. |
 | Views | `PanelView`, `ServiceDetailView`, `Components`, `Brand` | Running list, catalog, detail page, right-click menu, catmark artwork. |
 
-`PipecatToolbarCore` has no UI. The test target depends on it alone: unit
-tests, the lifecycle tests (`ServiceLifecycleTests` on the reducer,
-`ServiceDriverTests` with a fake process and environment) and the opt-in
-end-to-end tests.
+`PipecatToolbarCore` has no UI. The test target exercises Core through unit tests, lifecycle tests (`ServiceLifecycleTests` on the reducer,
+`ServiceDriverTests` with a fake process and environment) and opt-in
+end-to-end tests. It also imports the app target to exercise panel polling and
+HTTP discovery through the same AppModel.
 
 ### Development overrides
 

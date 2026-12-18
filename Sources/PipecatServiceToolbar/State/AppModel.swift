@@ -38,7 +38,8 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var discovery = ExternalDiscovery(app: self, prober: prober)
     /// The one hello prober: discovery's passes and every service's Start-path probe use it.
     @ObservationIgnored let prober: any HelloProber
-    private let sampler = ServiceUsageSampler()
+    private let sampler: ServiceUsageSampler
+    private let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
     private var usage: ServiceUsageSnapshot?
     private struct OwnedListener: Equatable {
         let id: ServerID
@@ -132,8 +133,12 @@ final class AppModel {
     /// (`PreferencesDomain`: the standard domain, or the suite a smoke run names).
     init(
         paths: AppPaths = .standard(), prober: any HelloProber = ExternalProbe(),
-        preferences: UserDefaults = PreferencesDomain.defaults()
+        preferences: UserDefaults = PreferencesDomain.defaults(),
+        sampler: ServiceUsageSampler = ServiceUsageSampler(),
+        sleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { try await ContinuousClock().sleep(until: $0) }
     ) {
+        self.sampler = sampler
+        self.sleepUntil = sleepUntil
         self.paths = paths
         self.prober = prober
         self.preferences = preferences
@@ -260,7 +265,8 @@ final class AppModel {
         usagePolling = visible ? Task {
             while !Task.isCancelled {
                 await refreshUsage()
-                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                do { try await sleepUntil(sampler.nextPanelRefresh()) } catch { return }
             }
         } : nil
     }

@@ -154,4 +154,8 @@ Backend offline guarantees require qualification during implementation. Unsuppor
 
 ## Final Results
 
-All four implementation phases have checkpoints. Final CI parity is pending. Advisory review identified concurrent stop handling for a native listener and reservation lifetime when a waiting client is revoked. Earlier follow-ups cover panel polling cadence and integration tests, Tone retry after bind failure, and clean-checkout receipt test coverage.
+All four implementation phases have checkpoints. Final CI parity is pending.
+The implementation-review follow-ups now cover shared stop dispatch and reservation lifetime,
+qualified Tone retry after bind failure, and required receipt checks in macOS CI. AppModel
+integration tests cover polling deadlines, closed-panel idle behavior, and discovery and panel
+counts from a single probe. An opt-in test also compares both consumers with the live quit count.
