@@ -33,3 +33,4 @@ extraction provenance and compatibility: docs/migration.md.
   remove shared model caches, or replace the installed app as a validation shortcut.
 - Retain historical plans and inherited changelog entries as decision/release records.
 - Scan staged changes for credentials and private data before committing.
+- Keep the read-only [model discovery API](docs/model-api.md) and panel on one owned-listener sampler.

@@ -1,0 +1,188 @@
+import Darwin
+import Foundation
+
+/// One HTTP request per connection. The dispatch source owns the listening descriptor.
+public final class ModelAPISocket: Sendable {
+    public typealias Handler = @Sendable (String, String) async -> ModelAPIResponse
+    private let source: DispatchSourceRead
+    private let cleanup: @Sendable () -> Void
+    private let stopped = NSLock()
+    private nonisolated(unsafe) var isStopped = false
+
+    public init(path: URL, handler: @escaping Handler) throws {
+        let directory = path.deletingLastPathComponent()
+        var address = sockaddr_un()
+        let bytes = Array(path.path.utf8) + [UInt8(0)]
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
+            throw POSIXError(.ENAMETOOLONG)
+        }
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        try FileManager.default.createDirectory(
+            at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if mkdir(directory.path, 0o700) < 0 && errno != EEXIST { throw Self.failure() }
+        var statbuf = stat()
+        guard lstat(directory.path, &statbuf) == 0, statbuf.st_uid == geteuid(),
+            statbuf.st_mode & S_IFMT == S_IFDIR, statbuf.st_mode & 0o777 == 0o700
+        else { throw POSIXError(.EACCES) }
+        let lock = open(
+            directory.appending(path: ".lock").path,
+            O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard lock >= 0 else { throw Self.failure() }
+        var success = false
+        defer { if !success { close(lock) } }
+        guard fstat(lock, &statbuf) == 0, statbuf.st_uid == geteuid(),
+            statbuf.st_mode & S_IFMT == S_IFREG,
+            statbuf.st_nlink == 1
+        else { throw POSIXError(.EACCES) }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Self.failure() }
+        defer { if !success { _ = flock(lock, LOCK_UN) } }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw Self.failure() }
+        defer { if !success { close(fd) } }
+        guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+            throw Self.failure()
+        }
+        try withUnsafePointer(to: &address) { ptr in
+            try ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                let length = socklen_t(MemoryLayout<sockaddr_un>.size)
+                if lstat(path.path, &statbuf) == 0 {
+                    guard statbuf.st_uid == geteuid(), statbuf.st_mode & S_IFMT == S_IFSOCK else {
+                        throw POSIXError(.EACCES)
+                    }
+                    let probe = socket(AF_UNIX, SOCK_STREAM, 0)
+                    guard probe >= 0 else { throw Self.failure() }
+                    defer { close(probe) }
+                    guard fcntl(probe, F_SETFL, O_NONBLOCK) == 0 else { throw Self.failure() }
+                    guard connect(probe, sa, length) < 0 else { throw POSIXError(.EADDRINUSE) }
+                    guard errno == ECONNREFUSED else { throw Self.failure() }
+                    guard Self.matches(path, statbuf), unlink(path.path) == 0 else {
+                        throw POSIXError(.EACCES)
+                    }
+                } else if errno != ENOENT {
+                    throw Self.failure()
+                }
+                guard bind(fd, sa, length) == 0 else { throw Self.failure() }
+            }
+        }
+        guard lstat(path.path, &statbuf) == 0 else { throw Self.failure() }
+        let identity = statbuf
+        cleanup = {
+            if Self.matches(path, identity) { unlink(path.path) }
+            // A concurrent process launch can briefly hold another reference to this open file.
+            _ = flock(lock, LOCK_UN)
+            close(lock)
+        }
+        guard chmod(path.path, 0o600) == 0, listen(fd, 16) == 0 else {
+            let error = Self.failure()
+            if Self.matches(path, identity) { unlink(path.path) }
+            throw error
+        }
+        let source = DispatchSource.makeReadSource(
+            fileDescriptor: fd, queue: DispatchQueue(label: "ai.pipecat.model-api"))
+        self.source = source
+        let slots = DispatchSemaphore(value: 16)
+        source.setEventHandler {
+            let client = accept(fd, nil, nil)
+            guard client >= 0 else { return }
+            guard slots.wait(timeout: .now()) == .success else {
+                close(client)
+                return
+            }
+            guard fcntl(client, F_SETFD, FD_CLOEXEC) == 0, fcntl(client, F_SETFL, 0) == 0 else {
+                close(client)
+                slots.signal()
+                return
+            }
+            DispatchQueue.global(qos: .utility).async {
+                let request = Self.request(client)
+                Task {
+                    let result: ModelAPIResponse
+                    if let (method, target) = request {
+                        result = await handler(method, target)
+                    } else {
+                        result = .error(400, "bad_request")
+                    }
+                    DispatchQueue.global(qos: .utility).async {
+                        Self.reply(result, to: client)
+                        close(client)
+                        slots.signal()
+                    }
+                }
+            }
+        }
+        source.setCancelHandler { close(fd) }
+        success = true
+        source.resume()
+    }
+
+    public func stop() {
+        stopped.withLock {
+            guard !isStopped else { return }
+            isStopped = true
+            source.cancel()
+            cleanup()
+        }
+    }
+
+    deinit { stop() }
+
+    private static func failure() -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    private static func matches(_ url: URL, _ expected: stat) -> Bool {
+        var actual = stat()
+        return lstat(url.path, &actual) == 0 && actual.st_dev == expected.st_dev
+            && actual.st_ino == expected.st_ino
+            && actual.st_mode & S_IFMT == S_IFSOCK && actual.st_uid == geteuid()
+    }
+
+    private static func request(_ fd: Int32) -> (String, String)? {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        let end = ContinuousClock.now + .seconds(2)
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        guard
+            setsockopt(
+                fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0
+        else { return nil }
+        while data.count < 8192 && ContinuousClock.now < end {
+            let n = recv(fd, &buffer, buffer.count, 0)
+            guard n > 0 else { return nil }
+            data.append(contentsOf: buffer.prefix(n))
+            if data.range(of: Data("\r\n\r\n".utf8)) != nil {
+                let line = String(decoding: data.prefix(while: { $0 != 13 }), as: UTF8.self)
+                let parts = line.split(separator: " ")
+                guard parts.count == 3, parts[2] == "HTTP/1.1" else { return nil }
+                return (String(parts[0]), String(parts[1]))
+            }
+        }
+        return nil
+    }
+
+    private static func reply(_ result: ModelAPIResponse, to fd: Int32) {
+        var one: Int32 = 1
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        guard
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout.size(ofValue: one)))
+                == 0,
+            setsockopt(
+                fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0
+        else { return }
+        let phrase = HTTPURLResponse.localizedString(forStatusCode: result.status)
+        var bytes = Data(
+            "HTTP/1.1 \(result.status) \(phrase)\r\nContent-Type: application/json\r\nContent-Length: \(result.body.count)\r\nConnection: close\r\n\r\n"
+                .utf8)
+        bytes.append(result.body)
+        bytes.withUnsafeBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let n = Darwin.send(fd, raw.baseAddress! + offset, raw.count - offset, 0)
+                guard n > 0 else { break }
+                offset += n
+            }
+        }
+    }
+}

@@ -37,6 +37,54 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var discovery = ExternalDiscovery(app: self, prober: prober)
     /// The one hello prober: discovery's passes and every service's Start-path probe use it.
     @ObservationIgnored let prober: any HelloProber
+    private let sampler = ServiceUsageSampler()
+    private var usage: ServiceUsageSnapshot?
+    private var sampledListeners: [Service: ServiceRunningInfo] = [:]
+    @ObservationIgnored private var usagePolling: Task<Void, Never>?
+    @ObservationIgnored private var apiSocket: ModelAPISocket?
+
+    func startModelAPI() throws {
+        apiSocket = try ModelAPISocket(path: paths.modelAPISocket) { [self] method, target in
+            await modelResponse(method: method, target: target)
+        }
+    }
+
+    private func modelResponse(method: String, target: String) async -> ModelAPIResponse {
+        if method == "GET", phase == .ready { await refreshUsage() }
+        let snapshot = currentUsage()
+        return ModelAPI.respond(method: method, target: target, phase: phase, states: states, usage: snapshot)
+    }
+
+    private func syncListeners() {
+        let listeners = phase == .ready ? states.compactMapValues(ModelAPI.readyListener) : [:]
+        guard listeners != sampledListeners else { return }
+        sampledListeners = listeners
+        // An in-process listener can restart on the same PID and port.
+        sampler.invalidate()
+        sampler.setOwners(Dictionary(listeners.values.map { ($0.port, $0.pid) }, uniquingKeysWith: { first, _ in first }))
+        usage = sampler.snapshot()
+    }
+
+    private func refreshUsage() async {
+        syncListeners()
+        _ = await sampler.refresh()
+        usage = currentUsage()
+    }
+
+    private func currentUsage() -> ServiceUsageSnapshot {
+        syncListeners()
+        return sampler.snapshot()
+    }
+
+    func connectionLabel(_ model: ServiceModel) -> String {
+        let snapshot = sampler.snapshot()
+        guard let running = model.running, sampledListeners[model.service] == running,
+            let usage, usage.generation == snapshot.generation,
+            case .known(let count) = snapshot.counts[running.port]
+        else { return "Connections unknown" }
+        return count == 1 ? "1 connection" : "\(count) connections"
+    }
+
     var page: Page = .running
     /// Families of variants opened in the catalog's Available group.
     var expandedFamilies: Set<Service> = []
@@ -178,6 +226,13 @@ final class AppModel {
         guard phase != .shuttingDown else { return }
         Log.app.info("panel visible: \(visible, privacy: .public)")
         discovery.setPanelVisible(visible)
+        usagePolling?.cancel()
+        usagePolling = visible ? Task {
+            while !Task.isCancelled {
+                await refreshUsage()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        } : nil
     }
 
     // MARK: - Lifecycle
@@ -185,7 +240,13 @@ final class AppModel {
     /// Applies `event` to the phase and runs what it asks for. The phase moves
     /// here, synchronously, before any job's task starts.
     private func send(_ event: AppEvent) {
-        for effect in AppLifecycle.reduce(&phase, event) {
+        let effects = AppLifecycle.reduce(&phase, event)
+        if phase == .resetting || phase == .shuttingDown {
+            sampledListeners = [:]
+            sampler.invalidate()
+            usage = nil
+        }
+        for effect in effects {
             switch effect {
             case .runBootstrap: job = Task { await runBootstrap() }
             case .clearPersistedServiceState:
@@ -311,6 +372,7 @@ final class AppModel {
     }
 
     private func runShutdown() async {
+        usagePolling?.cancel()
         discovery.stop()
         sizes?.cancel()
         let manager = self.manager
@@ -330,6 +392,8 @@ final class AppModel {
         // The job in flight unwinds (a Reset finishes its shutdown and deletion);
         // after quit it starts no other.
         await job?.value
+        apiSocket?.stop()
+        apiSocket = nil
     }
 
     /// Reset is offered only when the reducer would accept it

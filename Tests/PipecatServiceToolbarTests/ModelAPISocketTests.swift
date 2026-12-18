@@ -1,0 +1,163 @@
+import Darwin
+import Foundation
+import Testing
+
+@testable import PipecatToolbarCore
+
+struct DiscoveryFixture {
+    let root = URL(fileURLWithPath: "/tmp").appendingPathComponent(UUID().uuidString)
+    var directory: URL { root.appendingPathComponent("api") }
+    var socket: URL { directory.appendingPathComponent("v1.sock") }
+
+    init() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+    }
+
+    func remove() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    func python(_ script: String) throws {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", Self.client + "\n" + script, socket.path]
+        process.standardError = output
+        try process.run()
+        let diagnostics = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0, "\(String(decoding: diagnostics, as: UTF8.self))")
+    }
+
+    static let client = """
+        import http.client, json, os, socket, sys
+        from urllib.parse import urlsplit
+        path = sys.argv[1]
+
+        class Client(http.client.HTTPConnection):
+            def connect(self):
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.settimeout(5)
+                self.sock.connect(path)
+
+        def request(target, method="GET"):
+            client = Client("localhost")
+            try:
+                client.request(method, target)
+                response = client.getresponse()
+                assert response.getheader("Content-Type").split(";")[0] == "application/json"
+                return response.status, json.load(response)
+            finally:
+                client.close()
+        """
+}
+
+struct ModelAPISocketTests {
+    @Test func privateListenerIsExclusiveAndCanBeRestarted() throws {
+        let world = try DiscoveryFixture()
+        defer { try? world.remove() }
+        let paths = AppPaths.standard(supportOverride: world.root)
+        #expect(paths.modelAPISocket.path == world.socket.path)
+        try world.python("""
+            try:
+                request("/v1/models")
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError("unexpected listener")
+            """)
+        let listener = try world.listen()
+        defer { listener.stop() }
+        #expect(throws: (any Error).self) { try world.listen() }
+        try world.python("""
+            import stat
+            directory = os.stat(os.path.dirname(path))
+            node = os.lstat(path)
+            assert stat.S_IMODE(directory.st_mode) == 0o700
+            assert stat.S_ISSOCK(node.st_mode) and stat.S_IMODE(node.st_mode) == 0o600
+            assert request("/v1/models")[0] == 200
+            """)
+        listener.stop()
+        #expect(!FileManager.default.fileExists(atPath: world.socket.path))
+        let replacement = try world.listen()
+        defer { replacement.stop() }
+        listener.stop()
+        try world.python("assert request('/v1/models')[0] == 200")
+    }
+
+    @Test func recoversStaleSocketAndPreservesReplacementOnStop() throws {
+        let world = try DiscoveryFixture()
+        defer { try? world.remove() }
+        try world.python("""
+            os.mkdir(os.path.dirname(path), 0o700)
+            with socket.socket(socket.AF_UNIX) as stale:
+                stale.bind(path)
+                os.chmod(path, 0o600)
+            """)
+        let listener = try world.listen()
+        defer { listener.stop() }
+        try world.python("""
+            assert request("/v1/models")[0] == 200
+            os.unlink(path)
+            with open(path, "x") as f:
+                f.write("replacement")
+            """)
+        listener.stop()
+        #expect(try String(contentsOf: world.socket, encoding: .utf8) == "replacement")
+    }
+
+    @Test func refusesLivePeerEvenWithoutToolbarLock() throws {
+        let world = try DiscoveryFixture()
+        defer { try? world.remove() }
+        let peer = socket(AF_UNIX, SOCK_STREAM, 0)
+        try #require(peer >= 0)
+        defer { close(peer) }
+        try FileManager.default.createDirectory(at: world.directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(world.socket.path.utf8CString)
+        try #require(bytes.count <= MemoryLayout.size(ofValue: address.sun_path))
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            buffer.copyBytes(from: bytes.map { UInt8(bitPattern: $0) })
+        }
+        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+        address.sun_len = UInt8(size)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(peer, $0, size) }
+        }
+        try #require(bound == 0)
+        try #require(chmod(world.socket.path, 0o600) == 0)
+        try #require(Darwin.listen(peer, 4) == 0)
+        #expect(throws: (any Error).self) { try world.listen() }
+        try world.python("""
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(3)
+                client.connect(path)
+            """)
+    }
+
+    @Test func refusesSymlinksAndOversizedPath() throws {
+        let world = try DiscoveryFixture()
+        defer { try? world.remove() }
+        let target = world.root.appendingPathComponent("target")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createSymbolicLink(at: world.directory, withDestinationURL: target)
+        #expect(throws: (any Error).self) { try world.listen() }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.path).isEmpty)
+        try FileManager.default.removeItem(at: world.directory)
+        try FileManager.default.moveItem(at: target, to: world.directory)
+        try Data("sentinel".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: world.socket, withDestinationURL: target)
+        #expect(throws: (any Error).self) { try world.listen() }
+        #expect(try String(contentsOf: target, encoding: .utf8) == "sentinel")
+        let oversized = world.directory.appendingPathComponent(String(repeating: "x", count: 110))
+        #expect(throws: POSIXError(.ENAMETOOLONG)) {
+            try ModelAPISocket(path: oversized) { _, _ in
+                .error(404, "not_found")
+            }
+        }
+    }
+}

@@ -219,6 +219,9 @@ struct RunningRow: View {
                 Text(verbatim: "127.0.0.1:\(model.port)")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
+                Text(app.connectionLabel(model))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             case .external:
                 StatusDot(color: model.isExternalNotResponding ? .orange : .green)
                 // The LaunchAgent labels share a prefix and differ at the end, so cut the middle

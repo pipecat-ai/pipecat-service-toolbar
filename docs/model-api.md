@@ -1,0 +1,79 @@
+# Local model discovery
+
+While the toolbar runs, local apps can send HTTP/1.1 requests over
+`~/Library/Application Support/Pipecat Service Toolbar/api/v1.sock`.
+The API directory is private (0700) and the socket is user-only (0600).
+Tests can inject a short temporary directory with
+`AppPaths.standard(supportOverride:)`. Darwin limits this socket path to 103
+UTF-8 bytes. Setup errors, including an oversized path, appear in the app log.
+A missing socket or refused connection means the toolbar is unavailable.
+Permission denied indicates an access problem.
+
+| GET route | JSON response |
+| --- | --- |
+| `/v1/models` | Object with a `models` array of installed variants, excluding external listeners |
+| `/v1/models/{id}` | One model object |
+| `/v1/models/{id}/config` | Variant `id`, catalog `defaults`, and `runtime` from the owned ready service, or null |
+
+Model objects contain `id` (catalog variant), `kind` (tts/stt), `installed`,
+`state`, `endpoint`, `connectionCount` and `observedAt`. Only an owned
+ready service has a WebSocket endpoint. States include `ready`, `stopped`,
+`starting`, `stopping`, `needs_model`, `installing`, `removing`, `failed`,
+`port_conflict` and `unavailable`. Combine `kind`, `state`, and
+`connected=true` query parameters on the list route.
+
+The count includes established idle connections and Try It. Stopped services
+have zero. An unknown count is null and does not match the connected filter.
+The UTC observation time marks probe start. Opening the menu or requesting
+discovery refreshes observations aged two seconds or more. The open menu
+also refreshes every two seconds. Samples expire after five seconds. Brief
+connections between samples can go unseen.
+
+Config defaults describe the catalog model ID (nullable), speech protocol version,
+streaming capability, configured port and PCM audio format. Runtime fields give
+the observed model ID (nullable), port and sample rate.
+
+An empty inventory returns HTTP 200 with an empty array. Errors have a string
+`error` field. HTTP 503 distinguishes `bootstrap_pending`, `bootstrap_failed`,
+`resetting` and `shutting_down`. Unknown models and routes return 404.
+Unsupported methods return 405. Invalid requests and filters return 400.
+
+## Python example
+
+This client finds a ready STT model, reads its config and opens its speech
+WebSocket. The final step uses the Python `websockets` package.
+
+```python
+import http.client
+import json
+from pathlib import Path
+import socket
+from websockets.sync.client import connect
+
+path = Path.home() / "Library/Application Support/Pipecat Service Toolbar/api/v1.sock"
+
+class Toolbar(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(5)
+        self.sock.connect(str(path))
+
+def get(route):
+    client = Toolbar("localhost")
+    try:
+        client.request("GET", route)
+        response = client.getresponse()
+        body = json.load(response)
+        if response.status != 200:
+            raise RuntimeError(response.status, body["error"])
+        return body
+    finally:
+        client.close()
+
+models = get("/v1/models?kind=stt&state=ready")["models"]
+if models:
+    model = models[0]
+    print(get(f"/v1/models/{model['id']}/config"))
+    with connect(model["endpoint"]) as speech:
+        print(speech.recv())  # server.hello
+```

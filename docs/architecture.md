@@ -813,3 +813,11 @@ does not send this today; the check guards the contract's `cached` field.
 - **Logs.** The app never writes audio or transcripts to disk itself. Each
   service's log file holds what that server prints at INFO level, plus the
   app's start and stop markers.
+
+## Model discovery
+
+After the single-instance check, AppModel starts the private Unix socket listener.
+HTTP readers wait for the same inventory refresh as the menu. Both consumers
+use one ServiceUsageSampler for owned ready listeners, identified by service,
+port, PID and launch time. Reset and shutdown invalidate observations.
+See the [discovery protocol](model-api.md).
