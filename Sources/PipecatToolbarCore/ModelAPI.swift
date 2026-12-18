@@ -21,16 +21,10 @@ public enum ModelAPI {
 
     public static func respond(
         method: String, target: String, phase: AppPhase, states: [Service: LifecycleState],
-        usage: ServiceUsageSnapshot
+        usage: ServiceUsageSnapshot, qualifiedStarts: Set<Service> = []
     ) -> ModelAPIResponse {
         guard method == "GET" else { return .error(405, "method_not_allowed") }
-        switch phase {
-        case .idle, .bootstrapping: return .error(503, "bootstrap_pending")
-        case .failed: return .error(503, "bootstrap_failed")
-        case .resetting: return .error(503, "resetting")
-        case .shuttingDown: return .error(503, "shutting_down")
-        case .ready: break
-        }
+        if let error = phaseError(phase) { return error }
         guard let url = URLComponents(string: target), url.host == nil, url.scheme == nil,
             url.fragment == nil
         else { return .error(400, "bad_request") }
@@ -51,7 +45,7 @@ public enum ModelAPI {
             let running = readyListener(state)
             let status =
                 state.phase == .running && running == nil ? "unavailable" : runtimeState(state.phase)
-            var count: Int? = running == nil && state.phase != .running ? 0 : nil
+            var count: Int? = running == nil && state.phase != .running && state.phase != .stopping ? 0 : nil
             if let running, case .known(let value) = usage.counts[running.port] { count = value }
             let endpoint = running.map { "ws://\(ServiceCatalog.host):\($0.port)/" }
             let observedAt = running.flatMap { _ in usage.observedAt?.ISO8601Format() }
@@ -59,6 +53,8 @@ public enum ModelAPI {
                 "id": service.rawValue, "kind": info.kind.rawValue, "installed": true,
                 "state": status, "connectionCount": count as Any, "observedAt": observedAt as Any,
                 "endpoint": endpoint as Any,
+                "apiStartAvailable": qualifiedStarts.contains(service),
+                "apiStartDenialReason": (qualifiedStarts.contains(service) ? nil : service.apiStartDenialReason) as Any,
             ]
             if path.count >= 4, path[3] == service.rawValue {
                 if path.count == 4 { return ModelAPIResponse(200, row) }
@@ -88,6 +84,81 @@ public enum ModelAPI {
             }
         }
         return path.count == 3 ? ModelAPIResponse(200, ["models": rows]) : .error(404, "not_found")
+    }
+
+    private static func phaseError(_ phase: AppPhase) -> ModelAPIResponse? {
+        switch phase {
+        case .idle, .bootstrapping: return .error(503, "bootstrap_pending")
+        case .failed: return .error(503, "bootstrap_failed")
+        case .resetting: return .error(503, "resetting")
+        case .shuttingDown: return .error(503, "shutting_down")
+        case .ready: return nil
+        }
+    }
+
+    @MainActor
+    public static func control(
+        target: String, authorization: String?, credentials: ModelControlAuthorization,
+        phase: () -> AppPhase, generation: () -> UInt64, state: (Service) -> LifecycleState?,
+        probe: @escaping @MainActor (ServiceRunningInfo) async -> ClientCount,
+        start: (Service) -> APIIntentResult, stop: (Service, ServerID?) -> APIIntentResult
+    ) async -> ModelAPIResponse {
+        func rejection() -> ModelAPIResponse? {
+            guard credentials.enabled else { return .error(403, "control_disabled") }
+            guard credentials.accepts(authorization) else { return .error(401, "unauthorized") }
+            return phaseError(phase())
+        }
+        if let error = rejection() { return error }
+        let parts = target.components(separatedBy: "/")
+        guard parts.count == 5, parts.starts(with: ["", "v1", "models"]),
+            ["start", "stop"].contains(parts[4]), let service = Service(rawValue: parts[3]),
+            let initial = state(service), initial.isInstalled, !initial.phase.isExternal
+        else { return .error(404, "not_found") }
+        let owner = initial.server ?? initial.native
+        if parts[4] == "start" {
+            if let pending = credentials.checkingStops[service], pending.owner == owner, pending.generation == generation() {
+                return .error(409, "transition_conflict")
+            }
+            return intentResponse(start(service))
+        }
+        if initial.phase == .running {
+            guard let listener = readyListener(initial), let owner else { return .error(409, "ownership_changed") }
+            let appEpoch = generation()
+            let authEpoch = credentials.epoch
+            let pending: ModelControlAuthorization.StopObservation
+            if let existing = credentials.checkingStops[service], existing.owner == owner, existing.generation == appEpoch {
+                pending = existing
+            } else {
+                pending = .init(owner: owner, generation: appEpoch, sample: Task { await probe(listener) })
+                credentials.checkingStops[service] = pending
+            }
+            let count = await pending.sample.value
+            if credentials.checkingStops[service]?.ticket == pending.ticket {
+                credentials.checkingStops.removeValue(forKey: service)
+            }
+            if let error = rejection() { return error }
+            guard credentials.epoch == authEpoch else { return .error(403, "control_disabled") }
+            guard generation() == appEpoch else { return .error(503, "generation_changed") }
+            guard let current = state(service), current.server ?? current.native == owner,
+                current.phase == .stopping || readyListener(current) == listener
+            else { return .error(409, "ownership_changed") }
+            switch count {
+            case .unknown: return .error(503, "usage_unknown")
+            case .known(let value) where value != 0: return .error(409, "model_busy")
+            default: break
+            }
+        }
+        return intentResponse(stop(service, owner))
+    }
+
+    private static func intentResponse(_ result: APIIntentResult) -> ModelAPIResponse {
+        switch result {
+        case .accepted: ModelAPIResponse(202, ["status": "accepted"])
+        case .alreadySatisfied: ModelAPIResponse(200, ["status": "already_satisfied"])
+        case .conflict: .error(409, "transition_conflict")
+        case .unavailable: .error(503, "unavailable")
+        case .unqualified(let reason): ModelAPIResponse(409, ["error": "start_unqualified", "reason": reason])
+        }
     }
 
     private static func runtimeState(_ phase: ServicePhase) -> String {

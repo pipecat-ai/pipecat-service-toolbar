@@ -71,6 +71,7 @@ struct ModelAPITests {
             rows = {m["id"]: m for m in body["models"]}
             assert set(rows) == {"whisper_small", "moonshine", "tone", "kokoro"}, rows
             assert all(row["installed"] is True for row in rows.values())
+            assert all(row["apiStartAvailable"] is False and row["apiStartDenialReason"] for row in rows.values())
             assert rows["tone"]["state"] == "stopped" and rows["tone"]["connectionCount"] == 0
             assert rows["kokoro"]["state"] == "port_conflict"
             assert all(rows[k].get("endpoint") is None for k in ["tone", "kokoro"])

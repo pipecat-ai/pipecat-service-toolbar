@@ -77,3 +77,23 @@ if models:
     with connect(model["endpoint"]) as speech:
         print(speech.recv())  # server.hello
 ```
+
+## Client control
+
+Enable **Model API Control** in the toolbar gear menu and issue a token for
+each client. Send it in the `Authorization: Bearer <token>` header on an
+empty POST to `/v1/models/{id}/start` or `/v1/models/{id}/stop`. Disabling
+control returns 403. An absent, invalid or revoked credential returns 401.
+
+Discovery reports `apiStartAvailable` and a nullable `apiStartDenialReason`
+for each installation. Currently only a Tone installation matching the pinned
+offline qualification can launch through the API. Starts never install
+packages or download weights. Control leaves the user's restore selections
+and last-used choices intact.
+
+A completed intent returns 200. A transition returns 202. Poll the model
+detail to observe completion. Opposing transitions return 409. Stop checks
+the owned listener's established connections, including Try It, independently
+of discovery. Positive usage or replaced ownership returns 409. Unknown usage
+returns 503 and can be retried. A client can still connect between the check
+and termination.

@@ -117,8 +117,8 @@ sequenceDiagram
 
 - [x] Phase 1: Measure owned connections
 - [x] Phase 2: Ship read-only discovery and menu counts
-- [ ] Phase 3: Qualify restricted lifecycle intents
-- [ ] Phase 4: Release opt-in control
+- [x] Phase 3: Qualify restricted lifecycle intents
+- [x] Phase 4: Release opt-in control
 
 ## Findings
 
@@ -149,4 +149,4 @@ Backend offline guarantees require qualification during implementation. Unsuppor
 
 ## Final Results
 
-Pending implementation.
+All four implementation phases have checkpoints. Final CI parity is pending. Advisory review identified concurrent stop handling for a native listener and reservation lifetime when a waiting client is revoked. Earlier follow-ups cover panel polling cadence and integration tests, Tone retry after bind failure, and clean-checkout receipt test coverage.

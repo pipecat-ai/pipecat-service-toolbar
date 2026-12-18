@@ -13,6 +13,7 @@ final class AppModel {
     enum Page: Equatable {
         case running
         case catalog
+        case modelControl
         case detail(Service, from: Page.Origin)
 
         enum Origin: Equatable { case running, catalog }
@@ -39,29 +40,56 @@ final class AppModel {
     @ObservationIgnored let prober: any HelloProber
     private let sampler = ServiceUsageSampler()
     private var usage: ServiceUsageSnapshot?
-    private var sampledListeners: [Service: ServiceRunningInfo] = [:]
+    private struct OwnedListener: Equatable {
+        let id: ServerID
+        let info: ServiceRunningInfo
+    }
+    private var sampledListeners: [Service: OwnedListener] = [:]
     @ObservationIgnored private var usagePolling: Task<Void, Never>?
     @ObservationIgnored private var apiSocket: ModelAPISocket?
 
+    let controlCredentials: ModelControlAuthorization
+    private var inventoryGeneration: UInt64 = 0
+
     func startModelAPI() throws {
-        apiSocket = try ModelAPISocket(path: paths.modelAPISocket) { [self] method, target in
-            await modelResponse(method: method, target: target)
+        apiSocket = try ModelAPISocket(path: paths.modelAPISocket) { [self] method, target, authorization in
+            await modelResponse(method: method, target: target, authorization: authorization)
         }
     }
 
-    private func modelResponse(method: String, target: String) async -> ModelAPIResponse {
+    private func modelResponse(method: String, target: String, authorization: String?) async -> ModelAPIResponse {
+        if method == "POST" {
+            return await ModelAPI.control(
+                target: target, authorization: authorization, credentials: controlCredentials,
+                phase: { self.phase }, generation: { self.inventoryGeneration },
+                state: { self.model($0).driver.state },
+                probe: { listener in
+                    await Task.detached(priority: .utility) {
+                        let sample = PortProbe.sample(owners: [listener.port: listener.pid],
+                                                      appPid: ProcessInfo.processInfo.processIdentifier)
+                        return sample.inclusive[listener.port] ?? .unknown
+                    }.value
+                },
+                start: { self.model($0).requestAPIStart() },
+                stop: { self.model($0).requestAPIStop(expected: $1) })
+        }
         if method == "GET", phase == .ready { await refreshUsage() }
         let snapshot = currentUsage()
-        return ModelAPI.respond(method: method, target: target, phase: phase, states: states, usage: snapshot)
+        let qualified = Set(services.lazy.filter { $0.isInstalled && $0.apiStartDenialReason == nil }.map(\.service))
+        return ModelAPI.respond(method: method, target: target, phase: phase, states: states, usage: snapshot,
+                                qualifiedStarts: qualified)
     }
 
     private func syncListeners() {
-        let listeners = phase == .ready ? states.compactMapValues(ModelAPI.readyListener) : [:]
+        let listeners: [Service: OwnedListener] = phase == .ready ? states.compactMapValues { state in
+            guard let info = ModelAPI.readyListener(state), let id = state.server ?? state.native else { return nil }
+            return OwnedListener(id: id, info: info)
+        } : [:]
         guard listeners != sampledListeners else { return }
         sampledListeners = listeners
         // An in-process listener can restart on the same PID and port.
         sampler.invalidate()
-        sampler.setOwners(Dictionary(listeners.values.map { ($0.port, $0.pid) }, uniquingKeysWith: { first, _ in first }))
+        sampler.setOwners(Dictionary(listeners.values.map { ($0.info.port, $0.info.pid) }, uniquingKeysWith: { first, _ in first }))
         usage = sampler.snapshot()
     }
 
@@ -78,7 +106,8 @@ final class AppModel {
 
     func connectionLabel(_ model: ServiceModel) -> String {
         let snapshot = sampler.snapshot()
-        guard let running = model.running, sampledListeners[model.service] == running,
+        guard let running = model.running, sampledListeners[model.service]?.info == running,
+            sampledListeners[model.service]?.id == (model.driver.state.server ?? model.driver.state.native),
             let usage, usage.generation == snapshot.generation,
             case .known(let count) = snapshot.counts[running.port]
         else { return "Connections unknown" }
@@ -108,6 +137,7 @@ final class AppModel {
         self.paths = paths
         self.prober = prober
         self.preferences = preferences
+        controlCredentials = ModelControlAuthorization(defaults: preferences)
         restoreOnLaunch = RestorePreference.isOn(preferences)
         let wantedStore = UserDefaultsWantedServiceStore(defaults: preferences)
         self.wantedStore = wantedStore
@@ -242,6 +272,7 @@ final class AppModel {
     private func send(_ event: AppEvent) {
         let effects = AppLifecycle.reduce(&phase, event)
         if phase == .resetting || phase == .shuttingDown {
+            inventoryGeneration &+= 1
             sampledListeners = [:]
             sampler.invalidate()
             usage = nil

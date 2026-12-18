@@ -821,3 +821,11 @@ HTTP readers wait for the same inventory refresh as the menu. Both consumers
 use one ServiceUsageSampler for owned ready listeners, identified by service,
 port, PID and launch time. Reset and shutdown invalidate observations.
 See the [discovery protocol](model-api.md).
+
+AppModel routes authenticated POST requests on that socket to the service
+driver's restricted lifecycle intents. Client records in per-user preferences
+hold names and SHA-256 verifiers for independent random 256-bit tokens.
+Stop samples the owned port and PID independently of discovery and checks
+authorization, app generation and the driver's server identity again before
+dispatch. The gear menu owns issuance, individual revocation and the global
+control switch.

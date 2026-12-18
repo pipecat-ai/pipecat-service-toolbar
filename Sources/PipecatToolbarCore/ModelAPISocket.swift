@@ -9,7 +9,11 @@ public final class ModelAPISocket: Sendable {
     private let stopped = NSLock()
     private nonisolated(unsafe) var isStopped = false
 
-    public init(path: URL, handler: @escaping Handler) throws {
+    public convenience init(path: URL, handler: @escaping Handler) throws {
+        try self.init(path: path) { method, target, _ in await handler(method, target) }
+    }
+
+    public init(path: URL, handler: @escaping @Sendable (String, String, String?) async -> ModelAPIResponse) throws {
         let directory = path.deletingLastPathComponent()
         var address = sockaddr_un()
         let bytes = Array(path.path.utf8) + [UInt8(0)]
@@ -99,8 +103,8 @@ public final class ModelAPISocket: Sendable {
                 let request = Self.request(client)
                 Task {
                     let result: ModelAPIResponse
-                    if let (method, target) = request {
-                        result = await handler(method, target)
+                    if let (method, target, authorization) = request {
+                        result = await handler(method, target, authorization)
                     } else {
                         result = .error(400, "bad_request")
                     }
@@ -139,7 +143,7 @@ public final class ModelAPISocket: Sendable {
             && actual.st_mode & S_IFMT == S_IFSOCK && actual.st_uid == geteuid()
     }
 
-    private static func request(_ fd: Int32) -> (String, String)? {
+    private static func request(_ fd: Int32) -> (String, String, String?)? {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 1024)
         let end = ContinuousClock.now + .seconds(2)
@@ -152,11 +156,24 @@ public final class ModelAPISocket: Sendable {
             let n = recv(fd, &buffer, buffer.count, 0)
             guard n > 0 else { return nil }
             data.append(contentsOf: buffer.prefix(n))
-            if data.range(of: Data("\r\n\r\n".utf8)) != nil {
-                let line = String(decoding: data.prefix(while: { $0 != 13 }), as: UTF8.self)
-                let parts = line.split(separator: " ")
+            if let end = data.range(of: Data("\r\n\r\n".utf8)) {
+                guard end.upperBound <= 8192,
+                    let header = String(data: data[..<end.lowerBound], encoding: .utf8)
+                else { return nil }
+                let lines = header.components(separatedBy: "\r\n")
+                let parts = lines[0].split(separator: " ")
                 guard parts.count == 3, parts[2] == "HTTP/1.1" else { return nil }
-                return (String(parts[0]), String(parts[1]))
+                var authorization: String?
+                for line in lines.dropFirst() {
+                    guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
+                        line[..<colon].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "!#$%&'*+-.^_`|~".contains($0)) })
+                    else { return nil }
+                    if line[..<colon].lowercased() == "authorization" {
+                        guard authorization == nil else { return nil }
+                        authorization = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    }
+                }
+                return (String(parts[0]), String(parts[1]), authorization)
             }
         }
         return nil

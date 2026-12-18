@@ -41,10 +41,10 @@ struct DiscoveryFixture {
                 self.sock.settimeout(5)
                 self.sock.connect(path)
 
-        def request(target, method="GET"):
+        def request(target, method="GET", headers=None):
             client = Client("localhost")
             try:
-                client.request(method, target)
+                client.request(method, target, headers=headers or {})
                 response = client.getresponse()
                 assert response.getheader("Content-Type").split(";")[0] == "application/json"
                 return response.status, json.load(response)

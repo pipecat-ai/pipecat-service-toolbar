@@ -135,3 +135,9 @@ App diagnostics: `log stream --predicate 'subsystem == "ai.pipecat.ServiceToolba
 The running panel shows established connections for each owned ready model,
 including Try It. Local applications can read the same counts and look up
 speech endpoints through the [local model API](model-api.md).
+
+To let a local client start or stop an installed model, open the gear menu,
+choose **Model API Control**, and enable the toggle. Enter a client name,
+choose **Issue Token**, and save the displayed token in that client's secret
+store before leaving the panel. **Revoke** removes one client's access.
+Switch the toggle off to suspend access for every client.
