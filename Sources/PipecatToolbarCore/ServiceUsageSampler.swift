@@ -8,18 +8,18 @@ public struct ServiceUsageSnapshot: Sendable {
 
 @MainActor
 public final class ServiceUsageSampler {
-    private let uptime: @Sendable () -> TimeInterval
+    private let instant: @Sendable () -> ContinuousClock.Instant
     private let now: @Sendable () -> Date
     private let probe: @Sendable ([Int: Int32]) async -> [Int: ClientCount]
     private var owners: [Int: Int32] = [:]
     private var generation: UInt64 = 0
-    private var started: TimeInterval?
+    private var started: ContinuousClock.Instant?
     private var observedAt: Date?
     private var counts: [Int: ClientCount] = [:]
     private var inFlight: Task<Void, Never>?
 
     public init(
-        uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        instant: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         now: @escaping @Sendable () -> Date = { Date() },
         probe: @escaping @Sendable ([Int: Int32]) async -> [Int: ClientCount] = { owners in
             await Task.detached(priority: .utility) {
@@ -27,7 +27,7 @@ public final class ServiceUsageSampler {
             }.value
         }
     ) {
-        self.uptime = uptime
+        self.instant = instant
         self.now = now
         self.probe = probe
     }
@@ -50,7 +50,7 @@ public final class ServiceUsageSampler {
     }
 
     public func snapshot() -> ServiceUsageSnapshot {
-        let valid = started.map { uptime() - $0 <= 5 } ?? false
+        let valid = started.map { instant() - $0 <= .seconds(5) } ?? false
         return ServiceUsageSnapshot(
             generation: generation, observedAt: observedAt,
             counts: Dictionary(uniqueKeysWithValues: owners.keys.map { ($0, valid ? counts[$0] ?? .unknown : .unknown) }))
@@ -59,12 +59,12 @@ public final class ServiceUsageSampler {
     public func refresh() async -> ServiceUsageSnapshot {
         if let inFlight {
             await inFlight.value
-        } else if !owners.isEmpty, started.map({ uptime() - $0 >= 2 }) ?? true {
+        } else if !owners.isEmpty, started.map({ instant() - $0 >= .seconds(2) }) ?? true {
             let target = generation
             let owners = self.owners
             let task = Task {
                 guard generation == target else { return }
-                let start = uptime()
+                let start = instant()
                 let date = now()
                 let result = await probe(owners)
                 guard generation == target else { return }

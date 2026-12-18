@@ -7,15 +7,15 @@ import Testing
 @Suite struct ServiceUsageSamplerTests {
     private final class Clock: @unchecked Sendable {
         private let lock = NSLock()
-        private var seconds: TimeInterval = 0
+        private var tick = ContinuousClock.now
         private var date = Date(timeIntervalSince1970: 1000)
 
-        var uptime: TimeInterval { lock.withLock { seconds } }
+        var instant: ContinuousClock.Instant { lock.withLock { tick } }
         var now: Date { lock.withLock { date } }
 
         func advance(_ interval: TimeInterval) {
             lock.withLock {
-                seconds += interval
+                tick += .seconds(interval)
                 // A backward wall-clock adjustment cannot extend a sample's lifetime.
                 date = date.addingTimeInterval(-interval)
             }
@@ -51,7 +51,7 @@ import Testing
     @Test func readsJoinOneBatchAndUseProbeStartForRefreshAndExpiry() async {
         let clock = Clock()
         let probe = Probe()
-        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run(Array($0.keys)) })
+        let sampler = ServiceUsageSampler(instant: { clock.instant }, now: { clock.now }, probe: { await probe.run(Array($0.keys)) })
         sampler.setOwners([8011: 10, 8012: 20])
         let first = Task { await sampler.refresh() }
         for await _ in probe.started.stream {}
@@ -82,11 +82,26 @@ import Testing
         #expect(await probe.batches.count == 2)
     }
 
+    @Test func firstReadAfterSleepExpiresAndRefreshesTheSample() async {
+        let clock = Clock()
+        let probe = Probe()
+        await probe.release()
+        let sampler = ServiceUsageSampler(instant: { clock.instant }, now: { clock.now }, probe: { await probe.run(Array($0.keys)) })
+        sampler.setOwners([8011: 10])
+        #expect(await sampler.refresh().counts[8011] == .known(0))
+        clock.advance(3600)
+        #expect(sampler.snapshot().counts[8011] == .unknown)
+        let fresh = await sampler.refresh()
+        #expect(fresh.observedAt == clock.now)
+        #expect(fresh.counts[8011] == .known(1))
+        #expect(await probe.batches.count == 2)
+    }
+
     @Test func failedRefreshImmediatelyReplacesKnownUsage() async {
         let clock = Clock()
         let probe = Probe()
         await probe.release()
-        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run(Array($0.keys)) })
+        let sampler = ServiceUsageSampler(instant: { clock.instant }, now: { clock.now }, probe: { await probe.run(Array($0.keys)) })
         sampler.setOwners([8011: 10])
         _ = await sampler.refresh()
         clock.advance(2.1)
