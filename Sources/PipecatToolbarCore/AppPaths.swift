@@ -11,7 +11,6 @@ public struct AppPaths: Sendable {
 
     /// `~/Library/Application Support/Pipecat Service Toolbar`
     public let supportDir: URL
-    public var modelAPISocket: URL { supportDir.appending(path: "api/v1.sock") }
     /// `~/Library/Caches/Pipecat Service Toolbar`
     public let cacheDir: URL
     /// `~/Library/Logs/Pipecat Service Toolbar`

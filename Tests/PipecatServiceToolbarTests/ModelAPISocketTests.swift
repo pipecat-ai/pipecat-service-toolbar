@@ -54,11 +54,32 @@ struct DiscoveryFixture {
 }
 
 struct ModelAPISocketTests {
+    @Test func defaultLayoutInAnIsolatedHome() throws {
+        let world = try DiscoveryFixture()
+        defer { try? world.remove() }
+        let root = world.root.appending(path: ".pipecat-service-toolbar")
+        let directory = root.appending(path: "api")
+        let path = ModelAPISocket.defaultPath(home: world.root)
+        #expect(path.path == directory.appending(path: "v1.sock").path)
+        try FileManager.default.createSymbolicLink(at: root, withDestinationURL: world.root)
+        #expect(throws: POSIXError(.EACCES)) {
+            try ModelAPISocket(path: path) { _, _ in .error(404, "not_found") }
+        }
+        try FileManager.default.removeItem(at: root)
+        let listener = try ModelAPISocket(path: path) { _, _ in .error(404, "not_found") }
+        defer { listener.stop() }
+        for (item, mode): (URL, mode_t) in [
+            (root, 0o700), (directory, 0o700), (path, 0o600), (directory.appending(path: ".lock"), 0o600)
+        ] {
+            var info = stat()
+            try #require(lstat(item.path, &info) == 0)
+            #expect(info.st_mode & 0o777 == mode)
+        }
+    }
+
     @Test func privateListenerIsExclusiveAndCanBeRestarted() throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
-        let paths = AppPaths.standard(supportOverride: world.root)
-        #expect(paths.modelAPISocket.path == world.socket.path)
         try world.python("""
             try:
                 request("/v1/models")

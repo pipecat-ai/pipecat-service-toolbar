@@ -3,6 +3,12 @@ import Foundation
 
 /// One HTTP request per connection. The dispatch source owns the listening descriptor.
 public final class ModelAPISocket: Sendable {
+    private static let runtimeDirectoryName = ".pipecat-service-toolbar"
+
+    public static func defaultPath(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appending(path: runtimeDirectoryName).appending(path: "api/v1.sock")
+    }
+
     public typealias Handler = @Sendable (String, String) async -> ModelAPIResponse
     private let source: DispatchSourceRead
     private let cleanup: @Sendable () -> Void
@@ -23,13 +29,14 @@ public final class ModelAPISocket: Sendable {
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
-        try FileManager.default.createDirectory(
-            at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if mkdir(directory.path, 0o700) < 0 && errno != EEXIST { throw Self.failure() }
+        let root = directory.deletingLastPathComponent()
+        if root.lastPathComponent == Self.runtimeDirectoryName {
+            try Self.ensurePrivateDirectory(root)
+        } else {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+        try Self.ensurePrivateDirectory(directory)
         var statbuf = stat()
-        guard lstat(directory.path, &statbuf) == 0, statbuf.st_uid == geteuid(),
-            statbuf.st_mode & S_IFMT == S_IFDIR, statbuf.st_mode & 0o777 == 0o700
-        else { throw POSIXError(.EACCES) }
         let lock = open(
             directory.appending(path: ".lock").path,
             O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
@@ -131,6 +138,14 @@ public final class ModelAPISocket: Sendable {
     }
 
     deinit { stop() }
+
+    private static func ensurePrivateDirectory(_ url: URL) throws {
+        if mkdir(url.path, 0o700) < 0 && errno != EEXIST { throw failure() }
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_uid == geteuid(),
+            info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o777 == 0o700
+        else { throw POSIXError(.EACCES) }
+    }
 
     private static func failure() -> POSIXError {
         POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)

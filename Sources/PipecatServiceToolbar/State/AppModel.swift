@@ -51,8 +51,8 @@ final class AppModel {
     let controlCredentials: ModelControlAuthorization
     private var inventoryGeneration: UInt64 = 0
 
-    func startModelAPI() throws {
-        apiSocket = try ModelAPISocket(path: paths.modelAPISocket) { [self] method, target, authorization in
+    func startModelAPI(path: URL = ModelAPISocket.defaultPath()) throws {
+        apiSocket = try ModelAPISocket(path: path) { [self] method, target, authorization in
             await modelResponse(method: method, target: target, authorization: authorization)
         }
     }

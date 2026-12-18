@@ -1,10 +1,10 @@
 # Local model discovery
 
 While the toolbar runs, local apps can send HTTP/1.1 requests over
-`~/Library/Application Support/Pipecat Service Toolbar/api/v1.sock`.
-The API directory is private (0700) and the socket is user-only (0600).
-Tests can inject a short temporary directory with
-`AppPaths.standard(supportOverride:)`. Darwin limits this socket path to 103
+`~/.pipecat-service-toolbar/api/v1.sock`.
+The toolbar creates the top-level directory and its `api/` subdirectory with mode 0700.
+The socket and its sibling `.lock` file use mode 0600. Tests can supply a temporary
+home to `ModelAPISocket.defaultPath(home:)`. Darwin limits this socket path to 103
 UTF-8 bytes. Setup errors, including an oversized path, appear in the app log.
 A missing socket or refused connection means the toolbar is unavailable.
 Permission denied indicates an access problem.
@@ -50,7 +50,7 @@ from pathlib import Path
 import socket
 from websockets.sync.client import connect
 
-path = Path.home() / "Library/Application Support/Pipecat Service Toolbar/api/v1.sock"
+path = Path.home() / ".pipecat-service-toolbar/api/v1.sock"
 
 class Toolbar(http.client.HTTPConnection):
     def connect(self):
