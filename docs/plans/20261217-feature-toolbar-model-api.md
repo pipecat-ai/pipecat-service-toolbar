@@ -1,0 +1,133 @@
+# First-party local model API
+
+**Status**: Not Started
+**Component**: Service lifecycle
+**Plan format**: 2
+**Branch**: feature/toolbar-model-api
+**Created**: 2026-12-17
+**Completed**: YYYY-MM-DD (fill when done)
+
+## Objective
+
+Give local applications a stable Swift-hosted discovery API for installed toolbar-managed speech models. Share the same connection counts with the menu. Introduce opt-in authenticated lifecycle control in a later release.
+
+## Requirements
+
+- Serve versioned JSON over a per-user Unix-domain socket while the toolbar runs. List installed catalog variants and report readiness, config and usable speech endpoints. Exclude externally managed listeners. Missing toolbar and empty inventory must be distinguishable.
+- Expose an inclusive per-model connection count, including Try It, with observation time and explicit unknown state. A connected filter matches positive counts. A connection can be idle. Keep existing quit-guard semantics.
+- Later allow revocable client tokens to authorize idempotent start/stop only. Installation, runtime upgrades, weight downloads, removal and application quit stay outside the API.
+
+## Implementation Checklist
+
+### Phase 1: Measure owned connections
+
+**Impl files:** `Sources/PipecatToolbarCore/{ConnectionCount,PortProbe,ServiceUsageSampler}.swift`
+**Test files:** `Tests/PipecatServiceToolbarTests/{ConnectionCountTests,ConnectionCountLiveTests,ServiceUsageSamplerTests}.swift`
+**Test command:** `swift test`
+
+- Add inclusive and quit-adjusted views of one parsed sample. Preserve the existing quit caller and its synchronous deadline. Implement the generation-aware sampler before either discovery consumer uses it.
+
+### Phase 2: Ship read-only discovery and menu counts
+
+**Impl files:** `Sources/PipecatToolbarCore/{AppPaths,ModelAPI,ModelAPISocket}.swift`, `Sources/PipecatServiceToolbar/{App/ToolbarApp,State/AppModel,Views/PanelView}.swift`, `README.md`, `docs/{architecture,usage,model-api}.md`, `AGENTS.md`
+**Test files:** `Tests/PipecatServiceToolbarTests/{ModelAPITests,ModelAPISocketTests}.swift`
+**Test command:** `swift test`
+
+- Wire the app-owned listener and sampler into the menu and GET routes. Document the socket, schema, errors and a Python client example. Release discovery independently with only GET handlers.
+
+### Phase 3: Qualify restricted lifecycle intents
+
+**Impl files:** `Sources/PipecatToolbarCore/{ServiceLifecycle,ServiceDriver,EnvironmentManager}.swift`, `Sources/PipecatServiceToolbar/State/ServiceModel.swift`
+**Test files:** `Tests/PipecatServiceToolbarTests/{ServiceLifecycleTests,ServiceDriverTests,OfflineStartTests}.swift`
+**Test command:** `swift test`
+
+- Establish per-backend offline evidence and add explicit API-origin lifecycle intents. Exercise denied side effects and delayed probes before exposing write routes.
+
+### Phase 4: Release opt-in control
+
+**Impl files:** `Sources/PipecatToolbarCore/{ModelAPI,ModelControlAuthorization}.swift`, `Sources/PipecatServiceToolbar/{State/AppModel,Views/PanelView}.swift`, `docs/{model-api,usage,architecture}.md`
+**Test files:** `Tests/PipecatServiceToolbarTests/{ModelAPITests,ModelAPISocketTests,ModelControlAuthorizationTests}.swift`
+**Test command:** `swift test`
+
+- Deliver token issuance, revocation, control routes and busy-stop handling together. Gate this release on the control matrix below.
+
+## Technical Specifications
+
+### Discovery contract
+
+- Serve HTTP/1.1 JSON over the Unix socket. GET /v1/models lists installed service variant IDs, kind, installation state and runtime state. GET /v1/models/{id} returns one row. GET /v1/models/{id}/config returns catalog model ID, protocol, streaming capability, configured port and applicable audio format. Identify defaults separately from runtime-confirmed values. Publish a connectable URL only for an owned ready listener.
+- Support kind, state and connected=true filters together. Exclude external listeners even on a catalog port. An installed variant may still report a port conflict. Unknown/uninstalled IDs return 404. A ready inventory with no installations returns 200 and an empty list.
+- Bind after the single-instance check. Use AppPaths.supportDir/api/v1.sock with a private 0700 api directory and 0600 socket. Document the standard support path and test override. Check the Darwin socket path length before bind and report an explicit setup error. Serialize bind/recovery with a per-directory exclusive lock held for the listener lifetime. Validate ownership and type, refuse symlinks and live peers, recover only a verified stale socket. Unlink only the socket identity this instance bound, before releasing the lock. A missing/refused socket means toolbar unavailable; distinguish permission and setup errors.
+- AppModel gates discovery on completed inventory refresh. Bootstrap pending, failed bootstrap, reset and shutdown return distinct 503 codes while the listener can respond. Invalidate inventory and usage generations before reset or shutdown. Reject new lifecycle requests during those phases and recheck the app generation at each asynchronous handoff.
+
+### Integration Seams
+
+- AppModel owns one sampler for all owned ready listeners. Batch ports in one background probe. Both menu and API consume one immutable generation-tagged snapshot. Opening the menu or reading usage triggers a refresh if its sample is older than two seconds. While the menu is visible, refresh every two seconds. Concurrent reads join an in-flight probe. With the menu closed and no requests, polling can sleep.
+- Timestamp observations at probe start. Use monotonic time for age and expose UTC observedAt. After five seconds, or following a probe failure or generation change, expose null connectionCount (unknown) until a fresh sample arrives. A stopped service has zero connections and no live endpoint. connected=true selects only known positive counts. The sampler observes established transport connections, including idle sockets and Try It. Short sessions between samples can go unseen.
+- ServiceLifecycle and ServiceDriver remain the lifecycle owners. An API-origin transition neither edits restore membership nor records last-used menu preferences. Preserve ordinary user and restore behavior. An API stop of a previously user-selected restore service therefore allows it to return at next launch.
+- Require a current environment and complete weights before API start. Bypass every install, upgrade, prefetch and external-adoption path. A cache check alone cannot constrain a backend after launch. Qualify each pinned runtime using a documented offline launch mechanism and isolated empty, partial and complete caches. Verify attempted fetches as well as cache writes. Include native Apple Speech readiness and asset acquisition. Disable API start for any unqualified backend or changed pin pending requalification. Expose capability and reason in discovery.
+- Later add POST /v1/models/{id}/start and /stop. Default control off. Issue independent high-entropy bearer credentials from the toolbar, display each secret once, store protected verifiers, and support individual revocation. Disabling control rejects all writes. Never include credentials in discovery, URLs or logs. Authenticate before dispatch. An authenticated repeat at the requested state succeeds. Coalesce identical in-flight intents, return 202 while transitioning, and let callers poll the model detail. Opposing transitions return a conflict.
+- For stop, take a new inclusive observation after authorization, independent of the discovery cache. Revalidate opt-in, credential, app phase and service identity immediately before dispatch. Return a conflict for positive usage or replaced ownership and a retriable unavailable result for unknown usage. A zero sample permits stop of that generation. A new client can still connect between sampling and termination.
+
+## Architecture & Call Flow
+
+```mermaid
+graph LR
+  Client[Local application] -->|Unix socket| API[Swift API in toolbar]
+  API --> State[Catalog and lifecycle owner]
+  UI[Menu bar] --> State
+  State --> Usage[Owned listener counts]
+  State -->|Supervises| Speech[Speech service]
+  Client -->|Speech WebSocket| Speech
+```
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant T as Toolbar
+  participant S as Speech service
+  C->>T: List ready models
+  T-->>C: Config link, endpoint and observed connection count
+  C->>S: Open speech WebSocket
+  C->>T: Request authenticated stop
+  T->>T: Check ownership and fresh inclusive count
+  T-->>C: Conflict while connected
+```
+
+| Step | Trigger | Enters context | Cleared/persisted | Turn boundary |
+|---|---|---|---|---|
+| Discover | Local GET | Catalog, ownership, readiness, latest count | Snapshot belongs to one runtime generation | Response |
+| Use | Speech connection | Established connection on owned listener | Count observed on next eligible sample | Independent WebSocket |
+| Control | Authenticated POST | Token authorization, current lifecycle and stop guard | Retain credential until revoked; discard request checks | Response or operation completion |
+
+## Testing Notes and Acceptance Criteria
+
+| Gate | Required evidence |
+|---|---|
+| Discovery release | Drive public routes through a temporary Unix socket. Distinguish absent toolbar, empty inventory, bootstrap pending/failed, reset and shutdown. Cover installed stopped, ready, uninstalled, port conflict and external listeners. Validate config and endpoint fields. Send write requests and assert no lifecycle effects. Exercise stale socket recovery, live-peer refusal and owned cleanup. |
+| Usage | Connect Try It and one external client. The same fixture yields menu/API = 2 and quit = 1. Disconnect each and exercise zero, unknown, timestamp and connected filtering. With a controlled clock, test cache reuse, coalescing, refresh and expiry with the panel open and closed. |
+| Start | Record allowed/denied capability for every pinned backend. In isolated caches verify complete weights can start offline and incomplete weights fail without downloads. Assert no environment refresh, install, external adoption or preference writes. Verify user actions still update restore and last-used state. |
+| Stop | Suspend a zero-count probe, replace the listener on the same port, then resume. The replacement survives and neither consumer publishes the old sample. Exercise busy, unknown, shutdown, reset, revocation during the probe, already stopped and stable owned zero. |
+| Control release | Exercise disabled control, two distinct clients, absent/invalid/revoked tokens, independent revocation, repeated and opposing requests. Verify install, removal and application quit are unreachable. Confirm normal menu actions and inference still work. |
+| Integration | From Python, discover ready STT, read config and open the returned speech endpoint without a hard-coded port. Use temporary app state and test assets. Run the repository Python, Swift and app-build gates before each release PR. |
+
+<!-- reviewed: YYYY-MM-DD @ <hash> -->
+
+## Progress
+
+- [ ] Phase 1: Measure owned connections
+- [ ] Phase 2: Ship read-only discovery and menu counts
+- [ ] Phase 3: Qualify restricted lifecycle intents
+- [ ] Phase 4: Release opt-in control
+
+## Findings
+
+The design incorporates review findings 1–13. Socket and discovery tests cover 1, 7 and 8. Control rollout and offline qualification cover 2, 5 and 10. Origin-specific preference handling covers 3. The sampler and count fixtures cover 4, 6, 9, 11 and 12. The delayed-probe test covers 13.
+
+## Issues & Solutions
+
+Backend offline guarantees require qualification during implementation. Unsupported runtimes remain discoverable.
+
+## Final Results
+
+Pending implementation.
