@@ -181,6 +181,68 @@ struct ModelControlAuthorizationTests {
         #expect(world.probes == 1 && world.stops == 1 && world.process.stops == 1)
     }
 
+    @Test func joinedNativeStopsShareDispatchAfterSynchronousOwnerRemoval() async throws {
+        let world = World()
+        defer { world.cleanup() }
+        world.credentials.enabled = true
+        let first = world.credentials.issue(name: "first")
+        let second = world.credentials.issue(name: "second")
+        var state = LifecycleState(info: Service.appleSpeech.info)
+        state.phase = .running
+        state.requested = true
+        state.native = ServerID(1)
+        state.running = .init(pid: 42, port: state.port, rate: 16000, model: nil, since: Date())
+        let gate = AsyncStream<Void>.makeStream()
+        var stops = 0
+        func request(_ token: String) async -> Int {
+            await ModelAPI.control(target: "/v1/models/\(Service.appleSpeech.rawValue)/stop",
+                authorization: "Bearer " + token, credentials: world.credentials,
+                phase: { .ready }, generation: { 0 }, state: { _ in state },
+                probe: { _ in for await _ in gate.stream {}; return .known(0) },
+                start: { _ in .conflict }, stop: { _, _ in
+                    stops += 1
+                    state.phase = .installed
+                    state.native = nil
+                    state.running = nil
+                    return .accepted
+                }).status
+        }
+        let a = Task { await request(first.token) }
+        let b = Task { await request(second.token) }
+        await ServiceDriverTests().until { world.credentials.checkingStops[.appleSpeech]?.waiters == 2 }
+        gate.continuation.finish()
+        #expect(await a.value == 202)
+        #expect(await b.value == 202)
+        #expect(stops == 1)
+        #expect(world.credentials.checkingStops.isEmpty)
+    }
+
+    @Test func revokedWaiterCannotReleaseAnotherWaitersReservation() async throws {
+        let world = World()
+        defer { world.cleanup() }
+        await world.driver.refresh()
+        world.credentials.enabled = true
+        let revoked = world.credentials.issue(name: "revoked")
+        let valid = world.credentials.issue(name: "valid")
+        #expect(world.driver.requestAPIStart() == .accepted)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        let harness = ServiceDriverTests()
+        await harness.until { world.driver.state.phase == .running }
+        let gate = AsyncStream<Void>.makeStream()
+        world.duringProbe = { for await _ in gate.stream {} }
+        let first = Task { await world.respond("POST", "/v1/models/tone/stop", "Bearer " + revoked.token) }
+        await harness.until { world.probes == 1 }
+        let pending = try #require(world.credentials.checkingStops[.tone])
+        // Hold a second participant across the first return to force this main-actor interleaving.
+        pending.waiters += 1
+        world.credentials.revoke(revoked.id)
+        gate.continuation.finish()
+        #expect(await first.value.status == 401)
+        #expect(await world.respond("POST", "/v1/models/tone/start", "Bearer " + valid.token).status == 409)
+        #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + valid.token).status == 202)
+        #expect(world.probes == 1 && world.stops == 1)
+    }
+
     enum Change: CaseIterable { case busy, unknown, replacement, revoked, disabled, resetting, shutdown, generation }
     @Test(arguments: Change.allCases)
     func deniedStopPreservesOwner(change: Change) async throws {

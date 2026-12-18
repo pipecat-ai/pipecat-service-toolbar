@@ -132,14 +132,24 @@ public enum ModelAPI {
                 pending = .init(owner: owner, generation: appEpoch, sample: Task { await probe(listener) })
                 credentials.checkingStops[service] = pending
             }
-            let count = await pending.sample.value
-            if credentials.checkingStops[service]?.ticket == pending.ticket {
-                credentials.checkingStops.removeValue(forKey: service)
+            pending.waiters += 1
+            defer {
+                pending.waiters -= 1
+                if pending.waiters == 0, credentials.checkingStops[service] === pending {
+                    credentials.checkingStops.removeValue(forKey: service)
+                }
             }
+            let count = await pending.sample.value
             if let error = rejection() { return error }
             guard credentials.epoch == authEpoch else { return .error(403, "control_disabled") }
             guard generation() == appEpoch else { return .error(503, "generation_changed") }
-            guard let current = state(service), current.server ?? current.native == owner,
+            guard let current = state(service) else { return .error(409, "ownership_changed") }
+            let currentOwner = current.server ?? current.native
+            if let result = pending.dispatched,
+                currentOwner == owner || (currentOwner == nil && current.phase == .installed) {
+                return intentResponse(result)
+            }
+            guard currentOwner == owner,
                 current.phase == .stopping || readyListener(current) == listener
             else { return .error(409, "ownership_changed") }
             switch count {
@@ -147,6 +157,9 @@ public enum ModelAPI {
             case .known(let value) where value != 0: return .error(409, "model_busy")
             default: break
             }
+            let result = stop(service, owner)
+            pending.dispatched = result
+            return intentResponse(result)
         }
         return intentResponse(stop(service, owner))
     }

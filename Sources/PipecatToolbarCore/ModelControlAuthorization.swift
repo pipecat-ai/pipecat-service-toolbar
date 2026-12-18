@@ -23,11 +23,18 @@ public final class ModelControlAuthorization {
     }
     public private(set) var clients: [Client]
     private(set) var epoch: UInt64 = 0
-    struct StopObservation {
+    final class StopObservation {
         let owner: ServerID
         let generation: UInt64
-        let ticket = UUID()
         let sample: Task<ClientCount, Never>
+        var waiters = 0
+        var dispatched: APIIntentResult?
+
+        init(owner: ServerID, generation: UInt64, sample: Task<ClientCount, Never>) {
+            self.owner = owner
+            self.generation = generation
+            self.sample = sample
+        }
     }
 
     @ObservationIgnored var checkingStops: [Service: StopObservation] = [:]
