@@ -21,32 +21,32 @@ Give local applications a stable Swift-hosted discovery API for installed toolba
 
 ### Phase 1: Measure owned connections
 
-**Impl files:** `Sources/PipecatToolbarCore/{ConnectionCount,PortProbe,ServiceUsageSampler}.swift`
-**Test files:** `Tests/PipecatServiceToolbarTests/{ConnectionCountTests,ConnectionCountLiveTests,ServiceUsageSamplerTests}.swift`
+**Impl files:** `Sources/PipecatToolbarCore/ConnectionCount.swift`, `Sources/PipecatToolbarCore/PortProbe.swift`, `Sources/PipecatToolbarCore/ServiceUsageSampler.swift`
+**Test files:** `Tests/PipecatServiceToolbarTests/ConnectionCountTests.swift`, `Tests/PipecatServiceToolbarTests/ConnectionCountLiveTests.swift`, `Tests/PipecatServiceToolbarTests/ServiceUsageSamplerTests.swift`
 **Test command:** `swift test`
 
 - Add inclusive and quit-adjusted views of one parsed sample. Preserve the existing quit caller and its synchronous deadline. Implement the generation-aware sampler before either discovery consumer uses it.
 
 ### Phase 2: Ship read-only discovery and menu counts
 
-**Impl files:** `Sources/PipecatToolbarCore/{AppPaths,ModelAPI,ModelAPISocket}.swift`, `Sources/PipecatServiceToolbar/{App/ToolbarApp,State/AppModel,Views/PanelView}.swift`, `README.md`, `docs/{architecture,usage,model-api}.md`, `AGENTS.md`
-**Test files:** `Tests/PipecatServiceToolbarTests/{ModelAPITests,ModelAPISocketTests}.swift`
+**Impl files:** `Sources/PipecatToolbarCore/AppPaths.swift`, `Sources/PipecatToolbarCore/ModelAPI.swift`, `Sources/PipecatToolbarCore/ModelAPISocket.swift`, `Sources/PipecatServiceToolbar/App/ToolbarApp.swift`, `Sources/PipecatServiceToolbar/State/AppModel.swift`, `Sources/PipecatServiceToolbar/Views/PanelView.swift`, `README.md`, `docs/architecture.md`, `docs/usage.md`, `docs/model-api.md`, `AGENTS.md`
+**Test files:** `Tests/PipecatServiceToolbarTests/ModelAPITests.swift`, `Tests/PipecatServiceToolbarTests/ModelAPISocketTests.swift`
 **Test command:** `swift test`
 
 - Wire the app-owned listener and sampler into the menu and GET routes. Document the socket, schema, errors and a Python client example. Release discovery independently with only GET handlers.
 
 ### Phase 3: Qualify restricted lifecycle intents
 
-**Impl files:** `Sources/PipecatToolbarCore/{ServiceLifecycle,ServiceDriver,EnvironmentManager}.swift`, `Sources/PipecatServiceToolbar/State/ServiceModel.swift`
-**Test files:** `Tests/PipecatServiceToolbarTests/{ServiceLifecycleTests,ServiceDriverTests,OfflineStartTests}.swift`
+**Impl files:** `Sources/PipecatToolbarCore/ServiceLifecycle.swift`, `Sources/PipecatToolbarCore/ServiceDriver.swift`, `Sources/PipecatToolbarCore/EnvironmentManager.swift`, `Sources/PipecatServiceToolbar/State/ServiceModel.swift`
+**Test files:** `Tests/PipecatServiceToolbarTests/ServiceLifecycleTests.swift`, `Tests/PipecatServiceToolbarTests/ServiceDriverTests.swift`, `Tests/PipecatServiceToolbarTests/OfflineStartTests.swift`
 **Test command:** `swift test`
 
 - Establish per-backend offline evidence and add explicit API-origin lifecycle intents. Exercise denied side effects and delayed probes before exposing write routes.
 
 ### Phase 4: Release opt-in control
 
-**Impl files:** `Sources/PipecatToolbarCore/{ModelAPI,ModelControlAuthorization}.swift`, `Sources/PipecatServiceToolbar/{State/AppModel,Views/PanelView}.swift`, `docs/{model-api,usage,architecture}.md`
-**Test files:** `Tests/PipecatServiceToolbarTests/{ModelAPITests,ModelAPISocketTests,ModelControlAuthorizationTests}.swift`
+**Impl files:** `Sources/PipecatToolbarCore/ModelAPI.swift`, `Sources/PipecatToolbarCore/ModelControlAuthorization.swift`, `Sources/PipecatServiceToolbar/State/AppModel.swift`, `Sources/PipecatServiceToolbar/Views/PanelView.swift`, `docs/model-api.md`, `docs/usage.md`, `docs/architecture.md`
+**Test files:** `Tests/PipecatServiceToolbarTests/ModelAPITests.swift`, `Tests/PipecatServiceToolbarTests/ModelAPISocketTests.swift`, `Tests/PipecatServiceToolbarTests/ModelControlAuthorizationTests.swift`
 **Test command:** `swift test`
 
 - Deliver token issuance, revocation, control routes and busy-stop handling together. Gate this release on the control matrix below.
@@ -111,7 +111,7 @@ sequenceDiagram
 | Control release | Exercise disabled control, two distinct clients, absent/invalid/revoked tokens, independent revocation, repeated and opposing requests. Verify install, removal and application quit are unreachable. Confirm normal menu actions and inference still work. |
 | Integration | From Python, discover ready STT, read config and open the returned speech endpoint without a hard-coded port. Use temporary app state and test assets. Run the repository Python, Swift and app-build gates before each release PR. |
 
-<!-- reviewed: 2026-12-18 @ 19aa3120cc8117da57c896e2b70646cdddcd7221 -->
+<!-- reviewed: 2026-12-18 @ 4cd8967ffa914ecace61afa90f497cf2a00e042e -->
 
 ## Progress
 
