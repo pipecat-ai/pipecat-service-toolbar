@@ -1584,3 +1584,115 @@ extension ServiceDriver {
     /// The tests' Start: a user press, the only origin that records last-used.
     @MainActor func userStart() { start(origin: .user) }
 }
+
+extension ServiceDriverTests {
+    @Test func apiStopKeepsUserRestoreMembershipThroughExit() async throws {
+        let wanted = MemoryWantedStore()
+        let host = FakeHost()
+        let process = FakeProcess()
+        let driver = wantedDriver(wanted, host: host, process: process)
+        await startToRunning(driver, process)
+        let owner = try #require(driver.state.server)
+        #expect(driver.requestAPIStart() == .alreadySatisfied)
+        #expect(driver.requestAPIStop(expected: owner) == .accepted)
+        await until { driver.state.phase == .installed }
+        #expect(process.stops == 1)
+        #expect(driver.state.phase == .installed && wanted.current == [.tone])
+        #expect(driver.requestAPIStop(expected: nil) == .alreadySatisfied)
+        #expect(driver.requestAPIStop(expected: owner) == .conflict)
+    }
+
+    @Test func delayedZeroObservationCannotStopReplacement() async throws {
+        let host = FakeHost()
+        let first = FakeProcess()
+        let replacement = FakeProcess()
+        let processes = Processes([first, replacement])
+        let driver = makeDriver(first, host: host) { deps in
+            deps.makeProcess = { _ in processes.next() }
+        }
+        await startToRunning(driver, first)
+        let sampledOwner = try #require(driver.state.server)
+        let gate = InstallGate()
+        let delayed = Task {
+            await gate.wait()
+            return driver.requestAPIStop(expected: sampledOwner)
+        }
+        await until { gate.started }
+        driver.stop()
+        await until { driver.state.phase == .installed }
+        await startToRunning(driver, replacement)
+        let replacementOwner = driver.state.server
+        #expect(replacementOwner != sampledOwner)
+        gate.open()
+        #expect(await delayed.value == .conflict)
+        #expect(driver.state.phase == .running && driver.state.server == replacementOwner)
+        #expect(replacement.stops == 0)
+        await driver.quit()
+    }
+}
+
+extension ServiceDriverTests {
+    @Test(arguments: [true, false], [true, false])
+    func qualifiedToneStartPreservesPreferences(portFree: Bool, bindRace: Bool) async {
+        let host = FakeHost(environment: OfflineStartTests.CacheFixture(cached: true, qualified: true))
+        let process = FakeProcess()
+        let launches = Processes([process])
+        let wanted = MemoryWantedStore(bindRace ? [.tone] : [])
+        let lastUsed = MemoryLastUsedStore()
+        let driver = recordingDriver(lastUsed, host: host, service: .tone, portFree: portFree) { deps in
+            deps.wanted = wanted
+            deps.makeProcess = { spec in
+                #expect(spec.executable.path == "/fake/qualified-tone")
+                return launches.next()
+            }
+        }
+        await driver.refresh()
+        if portFree {
+            #expect(driver.requestAPIStart() == .accepted)
+            #expect(driver.requestAPIStart() == .accepted)
+            #expect(launches.launches == 1)
+            if bindRace {
+                process.emit(#"{"event":"error","code":"EADDRINUSE","message":"busy"}"#)
+                process.exit(1)
+                await until { if case .failed = driver.state.phase { true } else { false } }
+                guard case .failed = driver.state.phase else { Issue.record("Expected bind failure"); return }
+            } else {
+                process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+                await until { driver.state.phase == .running }
+                #expect(driver.requestAPIStart() == .alreadySatisfied)
+                #expect(wanted.current.isEmpty)
+                process.exit(1)
+                await until { driver.state.server == nil }
+            }
+        } else {
+            #expect(driver.requestAPIStart() == .conflict)
+            #expect(launches.launches == 0 && driver.state.phase == .installed)
+        }
+        #expect(host.externalProbes.isEmpty && lastUsed.writes.isEmpty)
+        #expect(wanted.current == (bindRace ? [.tone] : []))
+    }
+
+    @Test func apiNativeStopDoesNotAttachToAssetAcquisition() async throws {
+        let changed = Flag()
+        let host = FakeHost()
+        let wanted = MemoryWantedStore()
+        let lastUsed = MemoryLastUsedStore()
+        let driver = recordingDriver(lastUsed, host: host, service: .appleSpeech) { deps in
+            deps.wanted = wanted
+            deps.appleSpeechPhase = {
+                if changed.value { Issue.record("Native stop refreshed assets"); return .installing(.model) }
+                return .installed
+            }
+            deps.appleSpeechInstall = { _ in Issue.record("Native stop acquired assets") }
+            deps.makeNativeServer = { StubNative() }
+        }
+        await driver.refresh()
+        driver.userStart()
+        await until { driver.state.phase == .running }
+        changed.value = true
+        let owner = try #require(driver.state.native)
+        #expect(driver.requestAPIStop(expected: owner) == .accepted)
+        #expect(driver.state.phase == .installed && driver.state.native == nil)
+        #expect(wanted.current == [.appleSpeech] && lastUsed.writes == [.appleSpeech])
+    }
+}

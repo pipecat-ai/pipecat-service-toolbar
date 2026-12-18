@@ -144,6 +144,14 @@ public struct ServiceRunningInfo: Equatable, Sendable {
     }
 }
 
+public enum APIIntentResult: Equatable, Sendable {
+    case accepted
+    case alreadySatisfied
+    case conflict
+    case unavailable
+    case unqualified(String)
+}
+
 /// One launched server (a subprocess or the in-process Apple Speech server).
 /// Events name the server they come from, so one from a replaced server is ignored.
 public struct ServerID: Hashable, Sendable, CustomStringConvertible {
@@ -211,6 +219,8 @@ public enum LifecycleEvent: Equatable, Sendable {
     case readyTimedOut(ServerID)
     case exited(ServerID, status: Int32, logTail: [String])
     case stopRequested
+    case apiStartRequested
+    case apiStopRequested(ServerID)
     /// App quit, first step: cancel an Apple Speech install.
     case shutdownRequested
     /// App quit (and removal), second step: stop the server.
@@ -259,7 +269,7 @@ public enum LifecycleEvent: Equatable, Sendable {
         case .installStage: .installStage
         case .installEnded: .installEnded
         case .appleSpeechInstallEnded: .appleSpeechInstallEnded
-        case .startRequested: .startRequested
+        case .startRequested, .apiStartRequested: .startRequested
         case .portOwnerFound: .portOwnerFound
         case .launched: .launched
         case .launchFailed: .launchFailed
@@ -270,7 +280,7 @@ public enum LifecycleEvent: Equatable, Sendable {
         case .supervisedError: .supervisedError
         case .readyTimedOut: .readyTimedOut
         case .exited: .exited
-        case .stopRequested: .stopRequested
+        case .stopRequested, .apiStopRequested: .stopRequested
         case .shutdownRequested: .shutdownRequested
         case .shutdownServers: .shutdownServers
         case .removeRequested: .removeRequested
@@ -413,6 +423,8 @@ public struct LifecycleState: Equatable, Sendable {
     public var server: ServerID?
     /// The current in-process (Apple Speech) server.
     public var native: ServerID?
+    public fileprivate(set) var apiStarted = false
+    fileprivate var apiStopping: ServerID?
     /// Stop (or quit, or removal) asked the current server to exit.
     public var stopRequested = false
     /// App quit began.
@@ -648,6 +660,8 @@ public enum ServiceLifecycle {
         case .ready(let id, _, _, _, _, _), .supervisedError(let id, _), .readyTimedOut(let id), .exited(let id, _, _):
             id == s.server
         case .nativeBound(let id, _, _, _), .nativeFailed(let id, _): id == s.native
+        case .apiStartRequested: s.phase == .installed && acceptsStart(s, appAvailable: true)
+        case .apiStopRequested(let id): s.phase == .running && (id == s.server || id == s.native)
         case .refreshRequested, .environmentChanged, .installRequested, .cancelInstallRequested, .startRequested,
             .launched, .launchFailed, .nativeLaunched, .stopRequested, .shutdownRequested, .shutdownServers,
             .removeRequested, .dismissFailure, .tryItRequested:
@@ -819,6 +833,10 @@ public enum ServiceLifecycle {
                 return []
             }
 
+        case .apiStartRequested:
+            s.apiStarted = true
+            return [.launch(port: s.port)]
+
         case .startRequested(let appAvailable, let managerAvailable, let portFree):
             guard acceptsStart(s, appAvailable: appAvailable) else { return [] }
             if s.runtime.usesPython, case .outdated = s.environment, managerAvailable {
@@ -895,6 +913,7 @@ public enum ServiceLifecycle {
             return [.startDetail("Loading model…"), .startReadyTimer(id)]
 
         case .launchFailed(let message):
+            s.apiStarted = false
             guard !s.phase.isExternal else { return [] }
             s.phase = .failed(ServiceFailure(kind: .startup(code: nil), title: "Couldn't start", message: message))
             // This failure is entered even when it equals the one a retry started from (no value
@@ -934,7 +953,11 @@ public enum ServiceLifecycle {
             s.supervisedError = SupervisedError(code: "Timeout", message: "The server did not become ready within 10 minutes.")
             return [.stopServer(id, wait: false)]
 
-        case .exited(_, let status, let logTail):
+        case .exited(let id, let status, let logTail):
+            let apiStarted = s.apiStarted
+            s.apiStarted = false
+            let apiStop = s.apiStopping == id
+            s.apiStopping = nil
             // A requested exit only completes a Stop (`.stopping` -> `.installed`):
             // it is reported after the stdout drain, up to 2 s after `shutdown()`
             // returned, so a removal (or its failure) may own the phase by then.
@@ -944,9 +967,9 @@ public enum ServiceLifecycle {
             if s.stopRequested {
                 // Quit or a removal keeps its phase (the removal's end re-reads).
                 guard s.phase == .stopping else { return effects }
-                // A completed Stop ends live work: it re-reads (`dropsOrphanedRead(after:)`).
+                // A completed menu Stop ends live work: it re-reads (`dropsOrphanedRead(after:)`).
                 s.phase = .installed
-                return effects + [read(&s)]
+                return apiStop ? effects : effects + [read(&s)]
             }
             guard let error = s.supervisedError else {
                 s.phase = .failed(
@@ -955,7 +978,7 @@ public enum ServiceLifecycle {
                         message: "The \(s.displayName) server exited with status \(status).", logTail: logTail))
                 return effects
             }
-            if error.code == SupervisedErrorCode.addressInUse.rawValue {
+            if !apiStarted && error.code == SupervisedErrorCode.addressInUse.rawValue {
                 s.phase = .starting  // still starting: finding who holds the port
                 s.endStartProbe()
                 // A KeepAlive restart may have won the port: one hello probe adopts it.
@@ -969,6 +992,16 @@ public enum ServiceLifecycle {
                     kind: .startup(code: error.code), title: title, message: error.message ?? "Startup failed.",
                     logTail: logTail))
             return effects
+
+        case .apiStopRequested(let id):
+            // A refresh after native stop could attach to a system asset download.
+            s.reading = nil
+            s.startAfterRead = false
+            if s.native == id { return stopNative(&s) }
+            s.apiStopping = id
+            s.stopRequested = true
+            s.phase = .stopping
+            return [.detachTryIt, .stopServer(id, wait: false)]
 
         case .stopRequested:
             // The native Stop completes at once: it re-reads (`dropsOrphanedRead(after:)`).

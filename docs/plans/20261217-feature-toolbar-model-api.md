@@ -116,7 +116,7 @@ sequenceDiagram
 ## Progress
 
 - [x] Phase 1: Measure owned connections
-- [ ] Phase 2: Ship read-only discovery and menu counts
+- [x] Phase 2: Ship read-only discovery and menu counts
 - [ ] Phase 3: Qualify restricted lifecycle intents
 - [ ] Phase 4: Release opt-in control
 
@@ -125,6 +125,23 @@ sequenceDiagram
 Phase 1 follow-up (2026-12-18). Supply the ready listener PID for each owned port. Inclusive counts match that PID and the service’s configured loopback endpoint. Changing the PID invalidates any in-flight sample for that port. Measure sample age with Swift’s ContinuousClock so the refresh and expiry intervals include system sleep.
 
 The design incorporates review findings 1–13. Socket and discovery tests cover 1, 7 and 8. Control rollout and offline qualification cover 2, 5 and 10. Origin-specific preference handling covers 3. The sampler and count fixtures cover 4, 6, 9, 11 and 12. The delayed-probe test covers 13.
+
+## Offline start qualification, macOS 27.2.1 arm64, 2026-12-18
+
+The toolbar TTS pin was 0.10.1 and STT pin was 0.7.2. Runs used fresh temporary HOME, HF and Moonshine cache paths, empty versus incomplete cache contents, and APFS clones of available model caches. A macOS Seatbelt profile denied outbound connections and confined writes to the temporary directory. Every run instrumented Python URL, address resolution and connect attempts, and compared cache file paths, sizes and mtimes before and after launch. These hooks cannot measure attempted network access by native libraries. An observed loopback address resolution is part of opening the supervised listener.
+
+| Runtime | Empty and partial | Available full-cache candidate | Disposition |
+|---|---|---|---|
+| Tone | Ready | Ready | Qualified for verified fresh bundled installs only. A new tone-only CPython 3.12.14 environment used the bundled TTS wheel (SHA256 52be38c2732158e999d27f9d7c1770cad43f97bbf123bbeeab80ce4f5ce7fb2d), exact constraints (f684e8ce29c76c45e30a0c6082d01837de474158cf6d80f55852d1003c96fe88) and websockets 17.4. Instrumented launches recorded only loopback resolution and zero cache changes. Repeated launches using the production file-write and network-outbound deny profile with isolated Python -I -B served 14400 PCM bytes on each of the three cache fixtures. Tone has no model weights. |
+| Moonshine | DNS request to download.moonshine.ai, one changed cache file each | Ready, no observed remote attempt or cache change | Denied |
+| Nemotron | Failed with HF offline, no cache changes | Ready, no observed remote attempt or cache change | Denied pending validation of native fetch attempts and inference under the production restriction |
+| Cohere, Cohere Nano | Failed with HF offline | Available cache clones failed LocalEntryNotFoundError; complete fixture unverified | Denied |
+| Phonon default, q8, q4, 6.8m, 13.3m, 4.5m | Failed with HF offline | Available cache clones failed LocalEntryNotFoundError, and 4.5m had no full fixture | Denied |
+| Kokoro, Pocket TTS, Qwen3 TTS | Failed with HF offline | Ready, zero observed remote attempts or cache changes, using Phonon environment and its overlapping dependencies | Denied pending exact backend environment and inference qualification |
+| Voxtral TTS | Failed with HF offline | Missing module in Phonon environment | Denied |
+| Dia, Fish TTS | Failed with HF offline | No ready event within 12 s in Phonon environment | Denied |
+| Whisper, Kyutai, Parakeet | Missing engine extras in Nemotron environment | Same result. Other Whisper sizes and Kyutai 2.6B inherit denial. Sibling repo environments have older server pins. | Denied |
+| Apple Speech | Live SpeechTranscriber status for en_US was supported, meaning assets absent | No isolated system asset store. No acquisition was requested or installed on the host. | Denied |
 
 ## Issues & Solutions
 

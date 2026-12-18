@@ -14,7 +14,12 @@ public protocol ServiceEnvironment: Sendable {
     func install(_ backend: Service, mode: InstallMode) -> AsyncThrowingStream<InstallEvent, Error>
     /// `known`: what the last check saw, for when the environment can no longer report it.
     func remove(_ backend: Service, deleteModel: Bool, known: ModelCacheStatus?) async throws
+    func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec?
     func serveArguments(for info: ServiceInfo, port: Int) -> [String]?
+}
+
+extension ServiceEnvironment {
+    public func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? { nil }
 }
 
 extension EnvironmentManager: ServiceEnvironment {}
@@ -115,6 +120,7 @@ public final class ServiceDriver {
     @ObservationIgnored public var dependencies: ServiceDependencies
     @ObservationIgnored private var installTask: Task<Void, Never>?
     @ObservationIgnored private var cancelledInstall: Task<Void, Never>?
+    @ObservationIgnored private var qualifiedLaunch: Subprocess.Spec?
     @ObservationIgnored private var server: (any ServerProcess)?
     @ObservationIgnored private var nativeServer: (any NativeSpeechServer)?
     @ObservationIgnored private var logSink: LogSink?
@@ -164,8 +170,16 @@ public final class ServiceDriver {
     /// one exception: `start(origin:)` records it, because it keys on the call's origin, which is
     /// not in the event stream.
     private func reduce(_ event: LifecycleEvent) -> [LifecycleEffect] {
+        let apiStarted = state.apiStarted
         let before = state.phase
         let effects = ServiceLifecycle.reduce(&state, event)
+        if case .apiStopRequested = event { return effects }
+        if apiStarted {
+            switch event {
+            case .ready, .launchFailed, .exited: return effects
+            default: break
+            }
+        }
         let store = dependencies.wanted
         let was = store.contains(service)
         let now = WantedTransition.next(
@@ -255,6 +269,50 @@ public final class ServiceDriver {
     }
 
     public func stop() { dispatch(.stopRequested) }
+
+    public func requestAPIStart() -> APIIntentResult {
+        guard !quitting else { return .unavailable }
+        switch state.phase {
+        case .running where state.server != nil || state.native != nil:
+            return .alreadySatisfied
+        case .starting where state.apiStarted:
+            return .accepted
+        case .installed:
+            guard let spec = environment?.qualifiedAPIStartSpec(for: service, port: info.port) else {
+                return .unqualified(service.apiStartDenialReason)
+            }
+            guard ServiceLifecycle.acceptsStart(state, appAvailable: host?.servicePaths != nil),
+                dependencies.isPortFree(info.port)
+            else { return .conflict }
+            qualifiedLaunch = spec
+            defer { qualifiedLaunch = nil }
+            dispatch(.apiStartRequested)
+            return state.phase == .starting ? .accepted : .unavailable
+        case .notInstalled, .needsModel:
+            return .unqualified(service.apiStartDenialReason)
+        case .checking, .unavailable:
+            return .unavailable
+        default:
+            return .conflict
+        }
+    }
+
+    /// The observation and this dispatch must name the same owned process, even
+    /// when its replacement reused both the port and the OS process ID.
+    public func requestAPIStop(expected: ServerID?) -> APIIntentResult {
+        guard !quitting else { return .unavailable }
+        guard (state.server ?? state.native) == expected else { return .conflict }
+        guard let expected else {
+            switch state.phase {
+            case .installed, .notInstalled, .needsModel: return .alreadySatisfied
+            default: return .conflict
+            }
+        }
+        if state.phase == .stopping { return .accepted }
+        guard state.phase == .running else { return .conflict }
+        dispatch(.apiStopRequested(expected))
+        return .accepted
+    }
 
     // MARK: - External discovery
 
@@ -528,12 +586,20 @@ public final class ServiceDriver {
     }
 
     private func launch(port: Int) {
-        guard let paths = host?.servicePaths, let args = environment?.serveArguments(for: info, port: port) else {
+        guard let paths = host?.servicePaths else {
             dispatch(.launchFailed("This service cannot be started by the app."))
             return
         }
-        let sub = dependencies.makeProcess(
-            .init(executable: paths.python(service), arguments: args, environment: ProcessEnvironment.serve(service), holdStdin: true))
+        let spec: Subprocess.Spec
+        if state.apiStarted, let qualifiedLaunch {
+            spec = qualifiedLaunch
+        } else if !state.apiStarted, let args = environment?.serveArguments(for: info, port: port) {
+            spec = .init(executable: paths.python(service), arguments: args, environment: ProcessEnvironment.serve(service), holdStdin: true)
+        } else {
+            dispatch(.launchFailed("This service cannot be started by the app."))
+            return
+        }
+        let sub = dependencies.makeProcess(spec)
         let sink = LogSink(url: paths.appLog(service))
         sink.write("---- \(Date().formatted(.iso8601)) starting \(service.rawValue) on \(ServiceCatalog.host):\(port)")
         do {

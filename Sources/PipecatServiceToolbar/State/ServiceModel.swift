@@ -154,6 +154,22 @@ final class ServiceModel: Identifiable {
         driver.start(origin: origin)
     }
     func stop() { driver.stop() }
+
+    var apiStartDenialReason: String? {
+        serviceEnvironment?.qualifiedAPIStartSpec(for: service, port: info.port) == nil
+            ? service.apiStartDenialReason : nil
+    }
+
+    func requestAPIStart() -> APIIntentResult {
+        guard app?.phase == .ready, acceptsActions else { return .unavailable }
+        return driver.requestAPIStart()
+    }
+
+    func requestAPIStop(expected: ServerID?) -> APIIntentResult {
+        guard app?.phase == .ready, acceptsActions else { return .unavailable }
+        return driver.requestAPIStop(expected: expected)
+    }
+
     /// App quit: nothing new starts from here on; stop and wait.
     func shutdown() async { await driver.quit() }
     func dismissFailure() { driver.dismissFailure() }

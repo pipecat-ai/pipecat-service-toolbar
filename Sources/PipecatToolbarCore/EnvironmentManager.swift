@@ -1,4 +1,17 @@
+import CryptoKit
 import Foundation
+
+extension Service {
+    public var apiStartDenialReason: String {
+        switch family {
+        case .tone: "This installation has no matching offline qualification receipt."
+        case .appleSpeech: "System speech asset acquisition has not been qualified in isolation."
+        case .moonshine: "Moonshine attempts a CDN download when assets are incomplete."
+        case .phonon, .cohere: "Offline startup with the available cached weights has not been verified for this pin."
+        default: "Offline start for the pinned \(info.displayName) runtime has not been qualified."
+        }
+    }
+}
 
 public enum InstallStage: String, Sendable, Equatable {
     case queued, python, environment, packages, model, converting
@@ -122,6 +135,38 @@ public actor EnvironmentManager {
             let marker = EnvironmentMarker.read(paths.marker(backend))
         else { return .missing }
         return marker.fingerprint == tools.fingerprint(for: backend.info) ? .ready(marker) : .outdated(marker)
+    }
+
+    // The compatibility fingerprint deliberately ignores constraints. Control qualifies
+    // one set of inputs independently, and only a fresh tone install earns a receipt.
+    private nonisolated var matchesToneQualification: Bool {
+        guard tools.source == .bundle, let constraints = tools.constraints else { return false }
+        return Self.digest(tools.wheel) == "52be38c2732158e999d27f9d7c1770cad43f97bbf123bbeeab80ce4f5ce7fb2d"
+            && Self.digest(constraints) == "f684e8ce29c76c45e30a0c6082d01837de474158cf6d80f55852d1003c96fe88"
+    }
+
+    private static func digest(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated var toneReceipt: URL {
+        paths.envDir(.tone).appending(path: ".offline-tone-v1")
+    }
+
+    public nonisolated func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? {
+        guard service == .tone, isRequested(service), case .ready(let marker) = environmentStatus(service),
+            marker.python == "3.12.14", matchesToneQualification,
+            let digest = Self.digest(paths.marker(service)),
+            (try? String(contentsOf: toneReceipt, encoding: .utf8)) == digest,
+            let args = serveArguments(for: service.info, port: port)
+        else { return nil }
+        return .init(
+            executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"),
+            arguments: ["-p", "(version 1)(allow default)(deny network-outbound)(deny file-write*)",
+                        paths.python(service).path, "-I", "-B"] + args,
+            environment: ["PATH": "/usr/bin:/bin", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"],
+            holdStdin: true)
     }
 
     /// Whether the user installed this variant in its family's environment.
@@ -456,7 +501,12 @@ public actor EnvironmentManager {
         }
 
         if installsPackages {
+            if backend == .tone, Self.exists(toneReceipt) { try FileManager.default.removeItem(at: toneReceipt) }
+            let qualifyingTone = backend == .tone && buildsEnvironment && matchesToneQualification
             try await installPackages(backend, env: env, emit: emit)
+            if qualifyingTone, matchesToneQualification, let digest = Self.digest(paths.marker(backend)) {
+                try? digest.write(to: toneReceipt, atomically: true, encoding: .utf8)
+            }
         }
         // The variant marker is the install's commit point: a Cancel that landed
         // during the steps above (the version probe ignores it) records nothing.
