@@ -1636,7 +1636,8 @@ extension ServiceDriverTests {
     func qualifiedToneStartPreservesPreferences(portFree: Bool, bindRace: Bool) async {
         let host = FakeHost(environment: OfflineStartTests.CacheFixture(cached: true, qualified: true))
         let process = FakeProcess()
-        let launches = Processes([process])
+        let retry = FakeProcess()
+        let launches = Processes([process, retry])
         let wanted = MemoryWantedStore(bindRace ? [.tone] : [])
         let lastUsed = MemoryLastUsedStore()
         let driver = recordingDriver(lastUsed, host: host, service: .tone, portFree: portFree) { deps in
@@ -1656,6 +1657,12 @@ extension ServiceDriverTests {
                 process.exit(1)
                 await until { if case .failed = driver.state.phase { true } else { false } }
                 guard case .failed = driver.state.phase else { Issue.record("Expected bind failure"); return }
+                #expect(driver.requestAPIStart() == .accepted)
+                retry.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":78}"#)
+                await until { driver.state.phase == .running }
+                #expect(driver.state.running?.pid == 78 && launches.launches == 2)
+                retry.exit(0)
+                await until { driver.state.server == nil }
             } else {
                 process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
                 await until { driver.state.phase == .running }

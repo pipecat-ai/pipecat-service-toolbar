@@ -660,7 +660,12 @@ public enum ServiceLifecycle {
         case .ready(let id, _, _, _, _, _), .supervisedError(let id, _), .readyTimedOut(let id), .exited(let id, _, _):
             id == s.server
         case .nativeBound(let id, _, _, _), .nativeFailed(let id, _): id == s.native
-        case .apiStartRequested: s.phase == .installed && acceptsStart(s, appAvailable: true)
+        case .apiStartRequested:
+            switch s.phase {
+            case .installed: acceptsStart(s, appAvailable: true)
+            case .failed(let failure): failure.isRuntime && s.requested && acceptsStart(s, appAvailable: true)
+            default: false
+            }
         case .apiStopRequested(let id): s.phase == .running && (id == s.server || id == s.native)
         case .refreshRequested, .environmentChanged, .installRequested, .cancelInstallRequested, .startRequested,
             .launched, .launchFailed, .nativeLaunched, .stopRequested, .shutdownRequested, .shutdownServers,

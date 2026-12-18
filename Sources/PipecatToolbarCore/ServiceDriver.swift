@@ -277,13 +277,12 @@ public final class ServiceDriver {
             return .alreadySatisfied
         case .starting where state.apiStarted:
             return .accepted
-        case .installed:
+        case .installed, .failed:
+            guard host?.servicePaths != nil, ServiceLifecycle.isCurrent(.apiStartRequested, in: state) else { return .conflict }
             guard let spec = environment?.qualifiedAPIStartSpec(for: service, port: info.port) else {
                 return .unqualified(service.apiStartDenialReason)
             }
-            guard ServiceLifecycle.acceptsStart(state, appAvailable: host?.servicePaths != nil),
-                dependencies.isPortFree(info.port)
-            else { return .conflict }
+            guard dependencies.isPortFree(info.port) else { return .conflict }
             qualifiedLaunch = spec
             defer { qualifiedLaunch = nil }
             dispatch(.apiStartRequested)
