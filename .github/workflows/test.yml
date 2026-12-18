@@ -63,6 +63,10 @@ jobs:
         run: uv run pytest python_tests/test_app_recipes.py python_tests/test_tester_channel.py python_tests/test_release_signing.py python_tests/test_package_dmg.py
       - name: Require live tone-server prerequisites
         run: .venv/bin/python -c "import tts_server"
+      - name: Stage the pinned wheel for offline qualification tests
+        run: uv run --no-sync python scripts/prepare_tools.py --output .build/app-staging/wheels
       - run: swift test
+        env:
+          REQUIRE_TONE_QUALIFICATION_TEST: "1"
       - name: Build complete app with pinned artifacts
         run: scripts/build_app.sh

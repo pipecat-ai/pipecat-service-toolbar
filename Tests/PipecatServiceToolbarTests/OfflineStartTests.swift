@@ -76,7 +76,8 @@ extension OfflineStartTests {
         .deletingLastPathComponent().deletingLastPathComponent().appending(path: ".build/app-staging/wheels")
     nonisolated static let wheelName = "pipecat_local_tts_server-0.10.1-py3-none-any.whl"
 
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: stagedWheels.appending(path: wheelName).path)))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
+        || FileManager.default.fileExists(atPath: stagedWheels.appending(path: wheelName).path)))
     func qualifiedSpecRequiresExactWheelConstraintsAndReceipt() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
