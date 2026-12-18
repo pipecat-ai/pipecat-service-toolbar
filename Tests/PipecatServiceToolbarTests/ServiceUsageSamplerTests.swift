@@ -1,0 +1,120 @@
+import Foundation
+import Testing
+
+@testable import PipecatToolbarCore
+
+@MainActor
+@Suite struct ServiceUsageSamplerTests {
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seconds: TimeInterval = 0
+        private var date = Date(timeIntervalSince1970: 1000)
+
+        var uptime: TimeInterval { lock.withLock { seconds } }
+        var now: Date { lock.withLock { date } }
+
+        func advance(_ interval: TimeInterval) {
+            lock.withLock {
+                seconds += interval
+                // A backward wall-clock adjustment cannot extend a sample's lifetime.
+                date = date.addingTimeInterval(-interval)
+            }
+        }
+    }
+
+    private actor Probe {
+        var batches: [[Int]] = []
+        let started = AsyncStream<Void>.makeStream()
+        private var released = false
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        func release() {
+            released = true
+            continuation?.resume()
+            continuation = nil
+        }
+
+        func run(_ ports: [Int]) async -> [Int: ClientCount] {
+            batches.append(ports)
+            let call = batches.count
+            if call == 1 {
+                started.continuation.finish()
+                if !released {
+                    // A process can finish after ownership changes despite cancellation.
+                    await withCheckedContinuation { continuation = $0 }
+                }
+            }
+            return Dictionary(uniqueKeysWithValues: ports.map { ($0, call == 3 ? ClientCount.unknown : .known(call - 1)) })
+        }
+    }
+
+    @Test func readsJoinOneBatchAndUseProbeStartForRefreshAndExpiry() async {
+        let clock = Clock()
+        let probe = Probe()
+        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run($0) })
+        sampler.setOwnedPorts([8011, 8012])
+        let first = Task { await sampler.refresh() }
+        for await _ in probe.started.stream {}
+        clock.advance(1)
+        let joining = AsyncStream<Void>.makeStream()
+        let joined = Task {
+            joining.continuation.finish()
+            return await sampler.refresh()
+        }
+        for await _ in joining.stream {}
+        await probe.release()
+        let sample = await first.value
+        let other = await joined.value
+        #expect(sample.observedAt == Date(timeIntervalSince1970: 1000))
+        #expect(other.observedAt == sample.observedAt)
+        #expect(other.counts == [8011: .known(0), 8012: .known(0)])
+        _ = await sampler.refresh()
+        #expect(await probe.batches.map { $0.sorted() } == [[8011, 8012]])
+
+        clock.advance(1.5)
+        let refreshed = await sampler.refresh()
+        #expect(refreshed.observedAt == clock.now)
+        #expect(refreshed.counts == [8011: .known(1), 8012: .known(1)])
+        clock.advance(4.9)
+        #expect(sampler.snapshot().counts == refreshed.counts)
+        clock.advance(0.2)
+        #expect(sampler.snapshot().counts == [8011: .unknown, 8012: .unknown])
+        #expect(await probe.batches.count == 2)
+    }
+
+    @Test func failedRefreshImmediatelyReplacesKnownUsage() async {
+        let clock = Clock()
+        let probe = Probe()
+        await probe.release()
+        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run($0) })
+        sampler.setOwnedPorts([8011])
+        _ = await sampler.refresh()
+        clock.advance(2.1)
+        #expect(await sampler.refresh().counts[8011] == .known(1))
+        clock.advance(2.1)
+        #expect(await sampler.refresh().counts[8011] == .unknown)
+        #expect(sampler.snapshot().counts[8011] == .unknown)
+    }
+
+    @Test func delayedZeroFromPreviousOwnerCannotOverwriteSamePortReplacement() async {
+        let probe = Probe()
+        let sampler = ServiceUsageSampler(probe: { await probe.run($0) })
+        sampler.setOwnedPorts([8011])
+        let formerGeneration = sampler.snapshot().generation
+        let delayed = Task { await sampler.refresh() }
+        for await _ in probe.started.stream {}
+        sampler.invalidate()
+        #expect(sampler.snapshot().counts.isEmpty)
+        sampler.setOwnedPorts([8011])
+        let replacement = sampler.snapshot()
+        #expect(replacement.generation != formerGeneration)
+        #expect(replacement.counts[8011] == .unknown)
+        let fresh = await sampler.refresh()
+        #expect(fresh.counts[8011] == .known(1))
+        await probe.release()
+        let late = await delayed.value
+        #expect(late.generation == replacement.generation)
+        #expect(late.counts == fresh.counts)
+        #expect(sampler.snapshot().counts == fresh.counts)
+    }
+}

@@ -104,16 +104,33 @@ struct ConnectionCountLiveTests {
         }
     }
 
-    @Test func bothKindsOfClientTogetherCountOnlyTheOutsideOne() async throws {
+    @Test func bothClientsAppearInUsageAndOnlyTheOutsideOneAppearsAtQuit() async throws {
         let server = STTWebSocketServer(identity: .init(name: "fake", model: nil)) { _, _ in "" }
         let port = try await server.start(port: 0)
         defer { server.stop() }
         let inside = STTClient(port: port)
         _ = try await inside.connect()
-        defer { Task { await inside.close() } }
         let outside = try NCClient(port: port)
-        defer { outside.stop() }
-        #expect(await Self.count(port: port, expected: 1) == .known(1))
+
+        func expectCounts(inclusive: Int, quit: Int) async {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while true {
+                let sample = PortProbe.sample(ports: [port], appPid: Self.appPid, timeout: 2)
+                if sample.inclusive[port] == .known(inclusive), sample.quitAdjusted[port] == .known(quit) { return }
+                if ContinuousClock.now >= deadline {
+                    #expect(sample.inclusive[port] == .known(inclusive))
+                    #expect(sample.quitAdjusted[port] == .known(quit))
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+
+        await expectCounts(inclusive: 2, quit: 1)
+        outside.stop()
+        await expectCounts(inclusive: 1, quit: 0)
+        await inside.close()
+        await expectCounts(inclusive: 0, quit: 0)
     }
 
     /// A tone TTS server (a subprocess, like the app's) over loopback with one outside client.

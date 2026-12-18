@@ -84,7 +84,11 @@ public enum PortProbe {
     public static func clientCounts(
         ports: [Int], appPid: Int32, timeout: TimeInterval = 2
     ) -> [Int: ClientCount] {
-        clientCounts(
+        sample(ports: ports, appPid: appPid, timeout: timeout).quitAdjusted
+    }
+
+    public static func sample(ports: [Int], appPid: Int32, timeout: TimeInterval = 2) -> ConnectionCountSample {
+        sample(
             ports: ports, appPid: appPid, timeout: timeout, executable: URL(filePath: "/usr/sbin/lsof"),
             arguments: ["-nP", "-iTCP", "-sTCP:ESTABLISHED", "-Fpn"])
     }
@@ -100,8 +104,16 @@ public enum PortProbe {
         ports: [Int], appPid: Int32, timeout: TimeInterval, executable: URL, arguments: [String],
         atDeadline: ((pid_t) -> Void)? = nil
     ) -> [Int: ClientCount] {
-        let unknown = ConnectionCount.unknown(ports: ports)
-        guard !ports.isEmpty else { return [:] }
+        sample(ports: ports, appPid: appPid, timeout: timeout, executable: executable, arguments: arguments,
+               atDeadline: atDeadline).quitAdjusted
+    }
+
+    static func sample(
+        ports: [Int], appPid: Int32, timeout: TimeInterval, executable: URL, arguments: [String],
+        atDeadline: ((pid_t) -> Void)? = nil
+    ) -> ConnectionCountSample {
+        let unknown = ConnectionCountSample.unknown(ports: ports)
+        guard !ports.isEmpty else { return unknown }
         let deadline = DispatchTime.now() + timeout
         let pipe = Pipe()
         let errPipe = Pipe()
@@ -173,7 +185,7 @@ public enum PortProbe {
             return unknown
         }
         // Output that does not fit lsof's grammar is unknown, not zero (`ConnectionCount.rows`).
-        return ConnectionCount.clientCounts(lsofOutput: output, ports: ports, appPid: appPid)
+        return ConnectionCount.sample(lsofOutput: output, ports: ports, appPid: appPid)
     }
 
     /// Starts `executable` with `arguments` and `environment` (argv[0] is its path), stdin from

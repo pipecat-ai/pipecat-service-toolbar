@@ -8,6 +8,16 @@ public enum ClientCount: Equatable, Sendable {
     case unknown
 }
 
+public struct ConnectionCountSample: Sendable {
+    public let inclusive: [Int: ClientCount]
+    public let quitAdjusted: [Int: ClientCount]
+
+    static func unknown(ports: [Int]) -> Self {
+        let counts = ConnectionCount.unknown(ports: ports)
+        return Self(inclusive: counts, quitAdjusted: counts)
+    }
+}
+
 /// Counts client connections per owned port from one `lsof -nP -iTCP -sTCP:ESTABLISHED -Fpn`
 /// output. Pure: `PortProbe.clientCounts` runs the command, this reads its output.
 ///
@@ -15,7 +25,7 @@ public enum ClientCount: Equatable, Sendable {
 /// One is the server's (local port == service port), one the client's (peer == service port).
 /// Each row is under its own process. A row counts when it is **server-side** (local port ==
 /// service port). It counts once per (pid, local, peer), however many fds hold it.
-/// The server-side mirrors of the app's own client sockets do not count.
+/// Only the quit-adjusted view excludes the server-side mirrors of the app's own client sockets.
 /// An app client socket is a row owned by `appPid` whose peer port is a requested service port.
 /// A server row is its mirror when the two rows' endpoints are the same, swapped.
 /// Endpoints are full `host:port` strings, not ports alone.
@@ -224,18 +234,24 @@ enum ConnectionCount {
     /// The quit guard's count per port in `ports` from one lsof output: `.known` only when `rows`
     /// accounts for every line, else `.unknown` for every port. Every port gets an entry.
     static func clientCounts(lsofOutput output: String, ports: [Int], appPid: Int32) -> [Int: ClientCount] {
-        guard let all = rows(output) else { return unknown(ports: ports) }
+        sample(lsofOutput: output, ports: ports, appPid: appPid).quitAdjusted
+    }
+
+    static func sample(lsofOutput output: String, ports: [Int], appPid: Int32) -> ConnectionCountSample {
+        guard let all = rows(output) else { return .unknown(ports: ports) }
         // A repeated port collapses to one entry: `uniqueKeysWithValues` would trap on it.
         var counts = Dictionary(ports.map { ($0, 0) }, uniquingKeysWith: { first, _ in first })
         // The app's own client sockets to an owned server, keyed by (its local, its peer) endpoint.
+        var inclusive = counts
         let own = Set(
             all.filter { $0.pid == appPid && counts[$0.peerPort] != nil }.map { Endpoints(local: $0.local, peer: $0.peer) })
         for row in all where counts[row.localPort] != nil {
+            inclusive[row.localPort, default: 0] += 1
             // The server-side row of an app client socket has the same two endpoints, swapped.
             if own.contains(Endpoints(local: row.peer, peer: row.local)) { continue }
             counts[row.localPort, default: 0] += 1
         }
-        return counts.mapValues { .known($0) }
+        return ConnectionCountSample(inclusive: inclusive.mapValues(ClientCount.known), quitAdjusted: counts.mapValues(ClientCount.known))
     }
 
     /// `.unknown` for every port in `ports`: the answer whenever no count can be trusted, from

@@ -46,6 +46,17 @@ import Testing
 
         """
 
+    @Test func pairedViewsShareOneListingAndFailTogether() {
+        let ports = [19011, 19012, 19999]
+        let sample = ConnectionCount.sample(lsofOutput: Self.loopback, ports: ports, appPid: 205)
+        #expect(sample.inclusive == [19011: .known(2), 19012: .known(1), 19999: .known(0)])
+        #expect(sample.quitAdjusted == [19011: .known(1), 19012: .known(1), 19999: .known(0)])
+        let truncated = ConnectionCount.sample(lsofOutput: Self.loopback + "p42\nf3", ports: ports, appPid: 205)
+        let unknown = Dictionary(uniqueKeysWithValues: ports.map { ($0, ClientCount.unknown) })
+        #expect(truncated.inclusive == unknown)
+        #expect(truncated.quitAdjusted == unknown)
+    }
+
     @Test func countsEachClientOfALoopbackServer() {
         let result = Self.known(output: Self.loopback, ports: [19011, 19012], appPid: 1)
         #expect(Self.count(result, 19011) == 2)
