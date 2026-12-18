@@ -115,7 +115,7 @@ struct ConnectionCountLiveTests {
         func expectCounts(inclusive: Int, quit: Int) async {
             let deadline = ContinuousClock.now + .seconds(5)
             while true {
-                let sample = PortProbe.sample(ports: [port], appPid: Self.appPid, timeout: 2)
+                let sample = PortProbe.sample(owners: [port: Self.appPid], appPid: Self.appPid, timeout: 2)
                 if sample.inclusive[port] == .known(inclusive), sample.quitAdjusted[port] == .known(quit) { return }
                 if ContinuousClock.now >= deadline {
                     #expect(sample.inclusive[port] == .known(inclusive))

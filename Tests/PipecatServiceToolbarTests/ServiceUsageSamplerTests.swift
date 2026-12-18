@@ -51,8 +51,8 @@ import Testing
     @Test func readsJoinOneBatchAndUseProbeStartForRefreshAndExpiry() async {
         let clock = Clock()
         let probe = Probe()
-        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run($0) })
-        sampler.setOwnedPorts([8011, 8012])
+        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run(Array($0.keys)) })
+        sampler.setOwners([8011: 10, 8012: 20])
         let first = Task { await sampler.refresh() }
         for await _ in probe.started.stream {}
         clock.advance(1)
@@ -86,8 +86,8 @@ import Testing
         let clock = Clock()
         let probe = Probe()
         await probe.release()
-        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run($0) })
-        sampler.setOwnedPorts([8011])
+        let sampler = ServiceUsageSampler(uptime: { clock.uptime }, now: { clock.now }, probe: { await probe.run(Array($0.keys)) })
+        sampler.setOwners([8011: 10])
         _ = await sampler.refresh()
         clock.advance(2.1)
         #expect(await sampler.refresh().counts[8011] == .known(1))
@@ -98,14 +98,12 @@ import Testing
 
     @Test func delayedZeroFromPreviousOwnerCannotOverwriteSamePortReplacement() async {
         let probe = Probe()
-        let sampler = ServiceUsageSampler(probe: { await probe.run($0) })
-        sampler.setOwnedPorts([8011])
+        let sampler = ServiceUsageSampler(probe: { await probe.run(Array($0.keys)) })
+        sampler.setOwners([8011: 10])
         let formerGeneration = sampler.snapshot().generation
         let delayed = Task { await sampler.refresh() }
         for await _ in probe.started.stream {}
-        sampler.invalidate()
-        #expect(sampler.snapshot().counts.isEmpty)
-        sampler.setOwnedPorts([8011])
+        sampler.setOwners([8011: 11])
         let replacement = sampler.snapshot()
         #expect(replacement.generation != formerGeneration)
         #expect(replacement.counts[8011] == .unknown)

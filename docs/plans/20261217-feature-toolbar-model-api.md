@@ -115,12 +115,14 @@ sequenceDiagram
 
 ## Progress
 
-- [ ] Phase 1: Measure owned connections
+- [x] Phase 1: Measure owned connections
 - [ ] Phase 2: Ship read-only discovery and menu counts
 - [ ] Phase 3: Qualify restricted lifecycle intents
 - [ ] Phase 4: Release opt-in control
 
 ## Findings
+
+Phase 1 follow-up (2026-12-18). Supply the ready listener PID for each owned port. Inclusive counts match that PID and the service’s configured loopback endpoint. Changing the PID invalidates any in-flight sample for that port.
 
 The design incorporates review findings 1–13. Socket and discovery tests cover 1, 7 and 8. Control rollout and offline qualification cover 2, 5 and 10. Origin-specific preference handling covers 3. The sampler and count fixtures cover 4, 6, 9, 11 and 12. The delayed-probe test covers 13.
 

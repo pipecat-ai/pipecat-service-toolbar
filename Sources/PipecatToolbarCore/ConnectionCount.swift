@@ -25,6 +25,7 @@ public struct ConnectionCountSample: Sendable {
 /// One is the server's (local port == service port), one the client's (peer == service port).
 /// Each row is under its own process. A row counts when it is **server-side** (local port ==
 /// service port). It counts once per (pid, local, peer), however many fds hold it.
+/// Inclusive usage requires the owned PID and the configured local endpoint.
 /// Only the quit-adjusted view excludes the server-side mirrors of the app's own client sockets.
 /// An app client socket is a row owned by `appPid` whose peer port is a requested service port.
 /// A server row is its mirror when the two rows' endpoints are the same, swapped.
@@ -237,7 +238,7 @@ enum ConnectionCount {
         sample(lsofOutput: output, ports: ports, appPid: appPid).quitAdjusted
     }
 
-    static func sample(lsofOutput output: String, ports: [Int], appPid: Int32) -> ConnectionCountSample {
+    static func sample(lsofOutput output: String, ports: [Int], appPid: Int32, owners: [Int: Int32] = [:]) -> ConnectionCountSample {
         guard let all = rows(output) else { return .unknown(ports: ports) }
         // A repeated port collapses to one entry: `uniqueKeysWithValues` would trap on it.
         var counts = Dictionary(ports.map { ($0, 0) }, uniquingKeysWith: { first, _ in first })
@@ -246,7 +247,9 @@ enum ConnectionCount {
         let own = Set(
             all.filter { $0.pid == appPid && counts[$0.peerPort] != nil }.map { Endpoints(local: $0.local, peer: $0.peer) })
         for row in all where counts[row.localPort] != nil {
-            inclusive[row.localPort, default: 0] += 1
+            if owners[row.localPort] == row.pid, row.local == "\(ServiceCatalog.host):\(row.localPort)" {
+                inclusive[row.localPort, default: 0] += 1
+            }
             // The server-side row of an app client socket has the same two endpoints, swapped.
             if own.contains(Endpoints(local: row.peer, peer: row.local)) { continue }
             counts[row.localPort, default: 0] += 1

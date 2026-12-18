@@ -10,8 +10,8 @@ public struct ServiceUsageSnapshot: Sendable {
 public final class ServiceUsageSampler {
     private let uptime: @Sendable () -> TimeInterval
     private let now: @Sendable () -> Date
-    private let probe: @Sendable ([Int]) async -> [Int: ClientCount]
-    private var ports: Set<Int> = []
+    private let probe: @Sendable ([Int: Int32]) async -> [Int: ClientCount]
+    private var owners: [Int: Int32] = [:]
     private var generation: UInt64 = 0
     private var started: TimeInterval?
     private var observedAt: Date?
@@ -21,9 +21,9 @@ public final class ServiceUsageSampler {
     public init(
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         now: @escaping @Sendable () -> Date = { Date() },
-        probe: @escaping @Sendable ([Int]) async -> [Int: ClientCount] = { ports in
+        probe: @escaping @Sendable ([Int: Int32]) async -> [Int: ClientCount] = { owners in
             await Task.detached(priority: .utility) {
-                PortProbe.sample(ports: ports, appPid: ProcessInfo.processInfo.processIdentifier).inclusive
+                PortProbe.sample(owners: owners, appPid: ProcessInfo.processInfo.processIdentifier).inclusive
             }.value
         }
     ) {
@@ -32,13 +32,13 @@ public final class ServiceUsageSampler {
         self.probe = probe
     }
 
-    public func setOwnedPorts(_ ports: Set<Int>) {
-        guard self.ports != ports else { return }
+    public func setOwners(_ owners: [Int: Int32]) {
+        guard self.owners != owners else { return }
         invalidate()
-        self.ports = ports
+        self.owners = owners
     }
 
-    /// Call on ownership replacement even if the new listener uses the same port.
+    /// Invalidate on reset, shutdown, or a listener restart that reuses both PID and port.
     public func invalidate() {
         generation += 1
         inFlight?.cancel()
@@ -46,27 +46,27 @@ public final class ServiceUsageSampler {
         started = nil
         observedAt = nil
         counts = [:]
-        ports = []
+        owners = [:]
     }
 
     public func snapshot() -> ServiceUsageSnapshot {
         let valid = started.map { uptime() - $0 <= 5 } ?? false
         return ServiceUsageSnapshot(
             generation: generation, observedAt: observedAt,
-            counts: Dictionary(uniqueKeysWithValues: ports.map { ($0, valid ? counts[$0] ?? .unknown : .unknown) }))
+            counts: Dictionary(uniqueKeysWithValues: owners.keys.map { ($0, valid ? counts[$0] ?? .unknown : .unknown) }))
     }
 
     public func refresh() async -> ServiceUsageSnapshot {
         if let inFlight {
             await inFlight.value
-        } else if !ports.isEmpty, started.map({ uptime() - $0 >= 2 }) ?? true {
+        } else if !owners.isEmpty, started.map({ uptime() - $0 >= 2 }) ?? true {
             let target = generation
-            let ports = ports.sorted()
+            let owners = self.owners
             let task = Task {
                 guard generation == target else { return }
                 let start = uptime()
                 let date = now()
-                let result = await probe(ports)
+                let result = await probe(owners)
                 guard generation == target else { return }
                 started = start
                 observedAt = date

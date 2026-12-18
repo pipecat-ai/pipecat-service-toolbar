@@ -87,10 +87,14 @@ public enum PortProbe {
         sample(ports: ports, appPid: appPid, timeout: timeout).quitAdjusted
     }
 
-    public static func sample(ports: [Int], appPid: Int32, timeout: TimeInterval = 2) -> ConnectionCountSample {
+    public static func sample(owners: [Int: Int32], appPid: Int32, timeout: TimeInterval = 2) -> ConnectionCountSample {
+        sample(ports: Array(owners.keys), appPid: appPid, timeout: timeout, owners: owners)
+    }
+
+    private static func sample(ports: [Int], appPid: Int32, timeout: TimeInterval, owners: [Int: Int32] = [:]) -> ConnectionCountSample {
         sample(
             ports: ports, appPid: appPid, timeout: timeout, executable: URL(filePath: "/usr/sbin/lsof"),
-            arguments: ["-nP", "-iTCP", "-sTCP:ESTABLISHED", "-Fpn"])
+            arguments: ["-nP", "-iTCP", "-sTCP:ESTABLISHED", "-Fpn"], owners: owners)
     }
 
     /// How long a `clientCounts` call waits past its deadline for the child it sent SIGKILL to
@@ -110,7 +114,7 @@ public enum PortProbe {
 
     static func sample(
         ports: [Int], appPid: Int32, timeout: TimeInterval, executable: URL, arguments: [String],
-        atDeadline: ((pid_t) -> Void)? = nil
+        atDeadline: ((pid_t) -> Void)? = nil, owners: [Int: Int32] = [:]
     ) -> ConnectionCountSample {
         let unknown = ConnectionCountSample.unknown(ports: ports)
         guard !ports.isEmpty else { return unknown }
@@ -185,7 +189,7 @@ public enum PortProbe {
             return unknown
         }
         // Output that does not fit lsof's grammar is unknown, not zero (`ConnectionCount.rows`).
-        return ConnectionCount.sample(lsofOutput: output, ports: ports, appPid: appPid)
+        return ConnectionCount.sample(lsofOutput: output, ports: ports, appPid: appPid, owners: owners)
     }
 
     /// Starts `executable` with `arguments` and `environment` (argv[0] is its path), stdin from
