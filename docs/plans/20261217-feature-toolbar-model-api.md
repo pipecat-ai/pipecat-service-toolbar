@@ -111,7 +111,7 @@ sequenceDiagram
 | Control release | Exercise disabled control, two distinct clients, absent/invalid/revoked tokens, independent revocation, repeated and opposing requests. Verify install, removal and application quit are unreachable. Confirm normal menu actions and inference still work. |
 | Integration | From Python, discover ready STT, read config and open the returned speech endpoint without a hard-coded port. Use temporary app state and test assets. Run the repository Python, Swift and app-build gates before each release PR. |
 
-<!-- reviewed: YYYY-MM-DD @ <hash> -->
+<!-- reviewed: 2026-12-18 @ 19aa3120cc8117da57c896e2b70646cdddcd7221 -->
 
 ## Progress
 
