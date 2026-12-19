@@ -310,7 +310,7 @@ public final class ServiceDriver {
         if state.phase == .stopping { return .accepted }
         guard state.phase == .running else { return .conflict }
         dispatch(.apiStopRequested(expected))
-        return .accepted
+        return state.phase == .installed ? .completed : .accepted
     }
 
     // MARK: - External discovery

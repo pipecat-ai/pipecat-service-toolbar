@@ -91,7 +91,9 @@ offline qualification can launch through the API. Starts never install
 packages or download weights. Control leaves the user's restore selections
 and last-used choices intact.
 
-A completed intent returns 200. A transition returns 202. Poll the model
+Completed intents return 200. Apple Speech stops synchronously and returns
+status `completed`. Transitions still in progress, including subprocess
+shutdown, return 202. Poll the model
 detail to observe completion. Opposing transitions return 409. Stop checks
 the owned listener's established connections, including Try It, independently
 of discovery. Positive usage or replaced ownership returns 409. Unknown usage or a probe begun more

@@ -145,6 +145,7 @@ public struct ServiceRunningInfo: Equatable, Sendable {
 }
 
 public enum APIIntentResult: Equatable, Sendable {
+    case completed
     case accepted
     case alreadySatisfied
     case conflict

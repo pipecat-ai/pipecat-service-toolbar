@@ -1698,7 +1698,7 @@ extension ServiceDriverTests {
         await until { driver.state.phase == .running }
         changed.value = true
         let owner = try #require(driver.state.native)
-        #expect(driver.requestAPIStop(expected: owner) == .accepted)
+        #expect(driver.requestAPIStop(expected: owner) == .completed)
         #expect(driver.state.phase == .installed && driver.state.native == nil)
         #expect(wanted.current == [.appleSpeech] && lastUsed.writes == [.appleSpeech])
     }

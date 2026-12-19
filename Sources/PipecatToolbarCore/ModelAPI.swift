@@ -169,6 +169,7 @@ public enum ModelAPI {
     private static func intentResponse(_ result: APIIntentResult) -> ModelAPIResponse {
         switch result {
         case .accepted: ModelAPIResponse(202, ["status": "accepted"])
+        case .completed: ModelAPIResponse(200, ["status": "completed"])
         case .alreadySatisfied: ModelAPIResponse(200, ["status": "already_satisfied"])
         case .conflict: .error(409, "transition_conflict")
         case .unavailable: .error(503, "unavailable")

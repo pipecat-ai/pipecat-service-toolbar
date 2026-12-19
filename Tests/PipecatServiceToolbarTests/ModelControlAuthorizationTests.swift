@@ -205,15 +205,15 @@ struct ModelControlAuthorizationTests {
                     state.phase = .installed
                     state.native = nil
                     state.running = nil
-                    return .accepted
+                    return .completed
                 }).status
         }
         let a = Task { await request(first.token) }
         let b = Task { await request(second.token) }
         await ServiceDriverTests().until { world.credentials.checkingStops[.appleSpeech]?.waiters == 2 }
         gate.continuation.finish()
-        #expect(await a.value == 202)
-        #expect(await b.value == 202)
+        #expect(await a.value == 200)
+        #expect(await b.value == 200)
         #expect(stops == 1)
         #expect(world.credentials.checkingStops.isEmpty)
     }
