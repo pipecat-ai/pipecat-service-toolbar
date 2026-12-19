@@ -817,7 +817,7 @@ does not send this today; the check guards the contract's `cached` field.
 ## Model discovery
 
 After the single-instance check, AppModel starts the private Unix socket listener.
-HTTP readers wait for the same inventory refresh as the menu. Both consumers
+HTTP readers sample usage against the current inventory held by the app. Both consumers
 use one ServiceUsageSampler for owned ready listeners, identified by service,
 port, PID and launch time. Reset and shutdown invalidate observations.
 See the [discovery protocol](model-api.md).

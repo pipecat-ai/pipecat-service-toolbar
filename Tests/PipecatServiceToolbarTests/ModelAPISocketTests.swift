@@ -62,10 +62,20 @@ struct ModelAPISocketTests {
                 ("Content-Length:", false), ("Content-Length: 0\r\nContent-Length: 0", false),
                 ("Transfer-Encoding: chunked", false), ("Transfer-Encoding: identity\r\nContent-Length: 0", false),
             ] {
-                let line = "\(method) /v1/models HTTP/1.1"
+                let line = "\(method) /v1/models HTTP/1.1\r\nHost: localhost"
                 let header = headers.isEmpty ? line : line + "\r\n" + headers
                 #expect((ModelAPISocket.parseHeader(header) != nil) == valid)
             }
+        }
+        for (host, valid) in [
+            ("", false), ("Host: localhost", true), ("host: localhost:80", true),
+            ("Host: [::1]:80", true), ("Host:", false), ("Host: localhost/path", false),
+            ("Host: user@localhost", false), ("Host: a b", false),
+            ("Host: localhost\r\nHost: localhost", false),
+        ] {
+            let line = "POST /v1/models/tone/start HTTP/1.1"
+            let header = host.isEmpty ? line : line + "\r\n" + host
+            #expect((ModelAPISocket.parseHeader(header) != nil) == valid)
         }
         for rc: Int32 in [0, -1] {
             for uid: uid_t in [10, 11] {

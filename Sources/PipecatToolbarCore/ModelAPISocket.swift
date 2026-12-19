@@ -210,12 +210,23 @@ public final class ModelAPISocket: Sendable {
         guard parts.count == 3, parts[2] == "HTTP/1.1" else { return nil }
         var authorization: String?
         var sawLength = false
+        var sawHost = false
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
                 line[..<colon].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "!#$%&'*+-.^_`|~".contains($0)) })
             else { return nil }
             let value = line[line.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
             switch line[..<colon].lowercased() {
+            case "host":
+                guard !sawHost, !value.isEmpty,
+                    value.utf8.allSatisfy({ $0 > 32 && $0 < 127 }),
+                    !value.contains(where: { "/?#@,\\".contains($0) }),
+                    let authority = URLComponents(string: "http://" + value),
+                    let host = authority.host, !host.isEmpty,
+                    authority.user == nil, authority.password == nil,
+                    authority.path.isEmpty, authority.query == nil, authority.fragment == nil
+                else { return nil }
+                sawHost = true
             case "transfer-encoding": return nil
             case "content-length":
                 guard !sawLength, !value.isEmpty, value.allSatisfy({ $0 == "0" }) else { return nil }
@@ -226,6 +237,7 @@ public final class ModelAPISocket: Sendable {
             default: break
             }
         }
+        guard sawHost else { return nil }
         return (String(parts[0]), String(parts[1]), authorization)
     }
 
