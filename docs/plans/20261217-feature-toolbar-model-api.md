@@ -159,3 +159,12 @@ The implementation-review follow-ups now cover shared stop dispatch and reservat
 qualified Tone retry after bind failure, and required receipt checks in macOS CI. AppModel
 integration tests cover polling deadlines, closed-panel idle behavior, and discovery and panel
 counts from a single probe. An opt-in test also compares both consumers with the live quit count.
+
+## Control authorization decision (2026-12-19)
+
+The macOS user account is the trust boundary for [client control](../model-api.md#client-control).
+Keep the opt-in setting and client verifiers in toolbar preferences and retain existing approvals until revoked.
+
+A future version could store both the opt-in setting and client approvals in a Keychain item
+restricted to the toolbar. Before adopting that design, decide how existing clients renew
+approval and how development, tester, and release builds retain access across upgrades.

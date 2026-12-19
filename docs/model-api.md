@@ -86,6 +86,11 @@ each client. Send it in the `Authorization: Bearer <token>` header on an
 empty POST to `/v1/models/{id}/start` or `/v1/models/{id}/stop`. Disabling
 control returns 403. An absent, invalid or revoked credential returns 401.
 
+The toolbar trusts your macOS user account. It stores the control switch and
+each client's token verifier in your toolbar preferences. Another app running
+under your account with write access to those preferences can change which
+clients are authorized. Each start or stop request still requires a valid token.
+
 Discovery reports `apiStartAvailable` and a nullable `apiStartDenialReason`
 for each installation. Currently only a Tone installation matching the pinned
 offline qualification can launch through the API. Starts never install
