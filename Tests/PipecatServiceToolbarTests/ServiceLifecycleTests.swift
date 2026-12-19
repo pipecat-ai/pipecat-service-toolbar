@@ -1111,6 +1111,7 @@ import Testing
         let cases: [(String, LifecycleState, [LifecycleEvent])] = [
             ("supervised", Self.state(.running), [.stopRequested, .exited(Self.current, status: 0, logTail: [])]),
             ("native", native, [.stopRequested]),
+            ("supervised API", Self.state(.running), [.apiStopRequested(Self.current), .exited(Self.current, status: 0, logTail: [])]),
         ]
         for (label, start, stop) in cases {
             var s = start
@@ -1131,6 +1132,14 @@ import Testing
                 &s, .refreshed(.notInstalled, environment: .missing, requested: false, epoch: s.epoch))
             #expect(s.phase == .notInstalled && !s.requested && s.environment == .missing, "\(label)")
         }
+    }
+
+    @Test func nativeAPIStopDoesNotAttachToAssetDownload() {
+        var native = Self.state(.running, info: Service.appleSpeech.info, server: nil)
+        native.native = Self.current
+        let effects = ServiceLifecycle.reduce(&native, .apiStopRequested(Self.current))
+        #expect(effects == [.stopNative, .tearDown(note: "stopped")])
+        #expect(native.reading == nil && native.phase == .installed)
     }
 
     /// Quit's server stop (`shutdownServers`) is not a Stop: neither its exit nor the native

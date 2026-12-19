@@ -425,7 +425,6 @@ public struct LifecycleState: Equatable, Sendable {
     /// The current in-process (Apple Speech) server.
     public var native: ServerID?
     public fileprivate(set) var apiStarted = false
-    fileprivate var apiStopping: ServerID?
     /// Stop (or quit, or removal) asked the current server to exit.
     public var stopRequested = false
     /// App quit began.
@@ -959,11 +958,9 @@ public enum ServiceLifecycle {
             s.supervisedError = SupervisedError(code: "Timeout", message: "The server did not become ready within 10 minutes.")
             return [.stopServer(id, wait: false)]
 
-        case .exited(let id, let status, let logTail):
+        case .exited(_, let status, let logTail):
             let apiStarted = s.apiStarted
             s.apiStarted = false
-            let apiStop = s.apiStopping == id
-            s.apiStopping = nil
             // A requested exit only completes a Stop (`.stopping` -> `.installed`):
             // it is reported after the stdout drain, up to 2 s after `shutdown()`
             // returned, so a removal (or its failure) may own the phase by then.
@@ -973,9 +970,9 @@ public enum ServiceLifecycle {
             if s.stopRequested {
                 // Quit or a removal keeps its phase (the removal's end re-reads).
                 guard s.phase == .stopping else { return effects }
-                // A completed menu Stop ends live work: it re-reads (`dropsOrphanedRead(after:)`).
+                // A completed Stop ends live work: it re-reads (`dropsOrphanedRead(after:)`).
                 s.phase = .installed
-                return apiStop ? effects : effects + [read(&s)]
+                return effects + [read(&s)]
             }
             guard let error = s.supervisedError else {
                 s.phase = .failed(
@@ -1004,7 +1001,6 @@ public enum ServiceLifecycle {
             s.reading = nil
             s.startAfterRead = false
             if s.native == id { return stopNative(&s) }
-            s.apiStopping = id
             s.stopRequested = true
             s.phase = .stopping
             return [.detachTryIt, .stopServer(id, wait: false)]
