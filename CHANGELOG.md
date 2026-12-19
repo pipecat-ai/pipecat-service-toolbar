@@ -31,6 +31,15 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 ## [Unreleased]
 
+### Added
+
+- Local apps can discover installed speech models and their ready endpoints through
+  `~/.pipecat-service-toolbar/api/v1.sock`. The Running panel and the API show the same
+  connection counts, including Try It sessions.
+- Enable Model API Control in the gear menu to issue revocable client tokens. A client
+  can start a qualified Tone installation or request a stop for an idle, toolbar-owned
+  listener. See the [local model API guide](docs/model-api.md).
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

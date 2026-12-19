@@ -33,4 +33,8 @@ extraction provenance and compatibility: docs/migration.md.
   remove shared model caches, or replace the installed app as a validation shortcut.
 - Retain historical plans and inherited changelog entries as decision/release records.
 - Scan staged changes for credentials and private data before committing.
-- Keep the read-only [model discovery API](docs/model-api.md) and panel on one owned-listener sampler.
+- Keep [model discovery](docs/model-api.md) and the Running panel on one owned-listener sampler.
+  For an API stop, take a fresh observation and recheck authorization and listener ownership before dispatch.
+- To run the Tone receipt test as CI does, stage the pinned artifacts with
+  `uv run python scripts/prepare_tools.py --output .build/app-staging/wheels`, then run
+  `REQUIRE_TONE_QUALIFICATION_TEST=1 swift test`.
