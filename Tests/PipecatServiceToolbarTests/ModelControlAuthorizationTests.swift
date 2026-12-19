@@ -41,7 +41,7 @@ struct ModelControlAuthorizationTests {
         let suite = UUID().uuidString
         let defaults: UserDefaults
         let credentials: ModelControlAuthorization
-        let host = ServiceDriverTests.FakeHost(environment: OfflineStartTests.CacheFixture(cached: true, qualified: true))
+        let host: ServiceDriverTests.FakeHost
         let process = ServiceDriverTests.FakeProcess()
         let wanted = MemoryWantedStore()
         let lastUsed = MemoryLastUsedStore()
@@ -57,7 +57,8 @@ struct ModelControlAuthorizationTests {
         var starts = 0
         var stops = 0
 
-        init() {
+        init(qualification: @escaping @Sendable () -> Void = {}) {
+            host = ServiceDriverTests.FakeHost(environment: OfflineStartTests.CacheFixture(cached: true, qualified: true, qualificationHook: qualification))
             defaults = UserDefaults(suiteName: suite)!
             credentials = ModelControlAuthorization(defaults: defaults)
             driver = ServiceDriverTests().recordingDriver(lastUsed, host: host, service: .tone, process: process) {
@@ -88,9 +89,9 @@ struct ModelControlAuthorizationTests {
                     await Task.yield()
                     await self.duringProbe()
                     return self.count
-                }, start: { _ in
+                }, start: { _, stillAuthorized in
                     self.starts += 1
-                    return self.driver.requestAPIStart()
+                    return await self.driver.requestAPIStart(stillAuthorized: stillAuthorized)
                 }, stop: { _, owner in
                     self.stops += 1
                     return self.driver.requestAPIStop(expected: owner)
@@ -159,7 +160,7 @@ struct ModelControlAuthorizationTests {
         world.credentials.enabled = true
         let first = world.credentials.issue(name: "first")
         let second = world.credentials.issue(name: "second")
-        #expect(world.driver.requestAPIStart() == .accepted)
+        #expect(await world.driver.requestAPIStart() == .accepted)
         world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
         let harness = ServiceDriverTests()
         await harness.until { world.driver.state.phase == .running }
@@ -200,7 +201,7 @@ struct ModelControlAuthorizationTests {
                 authorization: "Bearer " + token, credentials: world.credentials,
                 phase: { .ready }, generation: { 0 }, state: { _ in state },
                 probe: { _ in for await _ in gate.stream {}; return .known(0) },
-                start: { _ in .conflict }, stop: { _, _ in
+                start: { _, _ in .conflict }, stop: { _, _ in
                     stops += 1
                     state.phase = .installed
                     state.native = nil
@@ -218,14 +219,15 @@ struct ModelControlAuthorizationTests {
         #expect(world.credentials.checkingStops.isEmpty)
     }
 
-    @Test func revokedWaiterCannotReleaseAnotherWaitersReservation() async throws {
+    @Test(arguments: [ClientCount.known(0), .known(1), .unknown])
+    func revokedWaiterCannotReleaseAnotherWaitersReservation(laterCount: ClientCount) async throws {
         let world = World()
         defer { world.cleanup() }
         await world.driver.refresh()
         world.credentials.enabled = true
         let revoked = world.credentials.issue(name: "revoked")
         let valid = world.credentials.issue(name: "valid")
-        #expect(world.driver.requestAPIStart() == .accepted)
+        #expect(await world.driver.requestAPIStart() == .accepted)
         world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
         let harness = ServiceDriverTests()
         await harness.until { world.driver.state.phase == .running }
@@ -240,8 +242,52 @@ struct ModelControlAuthorizationTests {
         gate.continuation.finish()
         #expect(await first.value.status == 401)
         #expect(await world.respond("POST", "/v1/models/tone/start", "Bearer " + valid.token).status == 409)
-        #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + valid.token).status == 202)
-        #expect(world.probes == 1 && world.stops == 1)
+        world.duringProbe = {}
+        world.count = laterCount
+        let expected = switch laterCount {
+        case .known(0): 202
+        case .known: 409
+        case .unknown: 503
+        }
+        #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + valid.token).status == expected)
+        #expect(world.probes == 2 && world.stops == (laterCount == .known(0) ? 1 : 0))
+    }
+
+    enum StartChange: CaseIterable { case none, revoke, disable, generation, phase, lifecycle }
+    @Test(arguments: StartChange.allCases)
+    func qualificationSuspendsAndRechecksDispatch(change: StartChange) async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let resume = DispatchSemaphore(value: 0)
+        let world = World {
+            #expect(!Thread.isMainThread)
+            started.continuation.yield()
+            _ = resume.wait(timeout: .now() + 5)
+        }
+        defer { world.cleanup() }
+        await world.driver.refresh()
+        world.credentials.enabled = true
+        let client = world.credentials.issue(name: "fixture")
+        let request = Task { await world.respond("POST", "/v1/models/tone/start", "Bearer " + client.token) }
+        var iterator = started.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        switch change {
+        case .none: break
+        case .revoke: world.credentials.revoke(client.id)
+        case .disable: world.credentials.enabled = false
+        case .generation: world.generation += 1
+        case .phase: world.phase = .resetting
+        case .lifecycle: await world.driver.refresh()
+        }
+        resume.signal()
+        let expected = switch change {
+        case .none: 202
+        case .revoke: 401
+        case .disable: 403
+        case .generation, .phase: 503
+        case .lifecycle: 409
+        }
+        #expect(await request.value.status == expected)
+        if change != .none && change != .lifecycle { #expect(world.driver.state.server == nil) }
     }
 
     enum Change: CaseIterable { case busy, unknown, expired, replacement, revoked, disabled, resetting, shutdown, generation }
@@ -252,7 +298,7 @@ struct ModelControlAuthorizationTests {
         await world.driver.refresh()
         world.credentials.enabled = true
         let client = world.credentials.issue(name: "test")
-        #expect(world.driver.requestAPIStart() == .accepted)
+        #expect(await world.driver.requestAPIStart() == .accepted)
         world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
         await ServiceDriverTests().until { world.driver.state.phase == .running }
         let owner = try #require(world.driver.state.server)

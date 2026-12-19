@@ -1538,7 +1538,7 @@ import Testing
         driver.userStart()
         await until { !host.externalProbes.isEmpty }
         #expect(driver.state.isActive && store.writes == [.kokoro])
-        #expect(driver.requestAPIStart() == .conflict)
+        #expect(await driver.requestAPIStart() == .conflict)
         environment.arm()  // the re-read Stop issues now blocks in its cache probe
         driver.stop()
         #expect(driver.state.phase == .checking, "\(driver.state.phase)")
@@ -1559,7 +1559,7 @@ import Testing
         await driver.refresh()
         driver.userStart()
         #expect(driver.state.isActive, "\(driver.state.phase)")
-        #expect(driver.requestAPIStart() == .accepted)
+        #expect(await driver.requestAPIStart() == .accepted)
         #expect(store.writes == [.appleSpeech])
         #expect(store.lastUsed(.stt) == .appleSpeech)
     }
@@ -1596,7 +1596,7 @@ extension ServiceDriverTests {
         await driver.refresh()
         driver.start(origin: origin)
         let owner = try #require(driver.state.server)
-        #expect(driver.requestAPIStart() == .accepted)
+        #expect(await driver.requestAPIStart() == .accepted)
         #expect(driver.requestAPIStop(expected: owner) == .conflict)
         process.exit(1)
         await until { driver.state.server == nil }
@@ -1611,7 +1611,7 @@ extension ServiceDriverTests {
         let driver = wantedDriver(wanted, host: host, process: process)
         await startToRunning(driver, process)
         let owner = try #require(driver.state.server)
-        #expect(driver.requestAPIStart() == .alreadySatisfied)
+        #expect(await driver.requestAPIStart() == .alreadySatisfied)
         #expect(driver.requestAPIStop(expected: owner) == .accepted)
         await until { driver.state.phase == .installed }
         #expect(process.stops == 1)
@@ -1667,15 +1667,15 @@ extension ServiceDriverTests {
         }
         await driver.refresh()
         if portFree {
-            #expect(driver.requestAPIStart() == .accepted)
-            #expect(driver.requestAPIStart() == .accepted)
+            #expect(await driver.requestAPIStart() == .accepted)
+            #expect(await driver.requestAPIStart() == .accepted)
             #expect(launches.launches == 1)
             if bindRace {
                 process.emit(#"{"event":"error","code":"EADDRINUSE","message":"busy"}"#)
                 process.exit(1)
                 await until { if case .failed = driver.state.phase { true } else { false } }
                 guard case .failed = driver.state.phase else { Issue.record("Expected bind failure"); return }
-                #expect(driver.requestAPIStart() == .accepted)
+                #expect(await driver.requestAPIStart() == .accepted)
                 retry.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":78}"#)
                 await until { driver.state.phase == .running }
                 #expect(driver.state.running?.pid == 78 && launches.launches == 2)
@@ -1684,13 +1684,13 @@ extension ServiceDriverTests {
             } else {
                 process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
                 await until { driver.state.phase == .running }
-                #expect(driver.requestAPIStart() == .alreadySatisfied)
+                #expect(await driver.requestAPIStart() == .alreadySatisfied)
                 #expect(wanted.current.isEmpty)
                 process.exit(1)
                 await until { driver.state.server == nil }
             }
         } else {
-            #expect(driver.requestAPIStart() == .conflict)
+            #expect(await driver.requestAPIStart() == .conflict)
             #expect(launches.launches == 0 && driver.state.phase == .installed)
         }
         #expect(host.externalProbes.isEmpty && lastUsed.writes.isEmpty)

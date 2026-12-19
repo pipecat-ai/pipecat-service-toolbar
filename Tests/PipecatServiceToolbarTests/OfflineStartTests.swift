@@ -9,8 +9,10 @@ import Testing
         let cached: Bool?
         var status: EnvironmentStatus = ServiceDriverTests.FakeEnvironment().environmentStatus(.tone)
         var qualified = false
+        var qualificationHook: @Sendable () -> Void = {}
         func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? {
             guard qualified && service == .tone else { return nil }
+            qualificationHook()
             return .init(executable: URL(filePath: "/fake/qualified-tone"), arguments: [], environment: [:])
         }
         func environmentStatus(_ backend: Service) -> EnvironmentStatus {
@@ -53,7 +55,7 @@ import Testing
         if cached == true { #expect(initial.phase == .installed) }
         let reason = service.apiStartDenialReason
         #expect(!reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        #expect(driver.requestAPIStart() == .unqualified(reason))
+        #expect(await driver.requestAPIStart() == .unqualified(reason))
         #expect(driver.state == initial)
         #expect(host.externalProbes.isEmpty)
         #expect(lastUsed.writes.isEmpty && wanted.current == [.tone])
@@ -66,7 +68,7 @@ import Testing
         driver.host = host
         await driver.refresh()
         let before = driver.state
-        #expect(driver.requestAPIStart() == .unqualified(Service.kokoro.apiStartDenialReason))
+        #expect(await driver.requestAPIStart() == .unqualified(Service.kokoro.apiStartDenialReason))
         #expect(driver.state == before)
     }
 }

@@ -270,8 +270,8 @@ public final class ServiceDriver {
 
     public func stop() { dispatch(.stopRequested) }
 
-    public func requestAPIStart() -> APIIntentResult {
-        guard !quitting else { return .unavailable }
+    public func requestAPIStart(stillAuthorized: () -> Bool = { true }) async -> APIIntentResult {
+        guard stillAuthorized(), !quitting else { return .unavailable }
         switch state.phase {
         case .running where state.server != nil || state.native != nil:
             return .alreadySatisfied
@@ -279,9 +279,16 @@ public final class ServiceDriver {
             return .accepted
         case .installed, .failed:
             guard host?.servicePaths != nil, ServiceLifecycle.isCurrent(.apiStartRequested, in: state) else { return .conflict }
-            guard let spec = environment?.qualifiedAPIStartSpec(for: service, port: info.port) else {
-                return .unqualified(service.apiStartDenialReason)
-            }
+            let initial = state
+            let environment = environment
+            let service = service
+            let port = info.port
+            let spec = await Task.detached(priority: .utility) {
+                environment?.qualifiedAPIStartSpec(for: service, port: port)
+            }.value
+            guard stillAuthorized(), !quitting else { return .unavailable }
+            guard state == initial, host?.servicePaths != nil else { return .conflict }
+            guard let spec else { return .unqualified(service.apiStartDenialReason) }
             guard dependencies.isPortFree(info.port) else { return .conflict }
             qualifiedLaunch = spec
             defer { qualifiedLaunch = nil }

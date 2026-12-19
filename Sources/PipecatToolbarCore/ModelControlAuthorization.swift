@@ -23,19 +23,25 @@ public final class ModelControlAuthorization {
     }
     public private(set) var clients: [Client]
     private(set) var epoch: UInt64 = 0
-    final class StopObservation {
+    @MainActor final class StopObservation {
         let owner: ServerID
         let generation: UInt64
         let started: ContinuousClock.Instant
-        let sample: Task<ClientCount, Never>
+        private let probe: @MainActor () async -> ClientCount
+        private(set) var completed = false
+        lazy var sample: Task<ClientCount, Never> = Task { @MainActor in
+            let count = await probe()
+            completed = true
+            return count
+        }
         var waiters = 0
         var dispatched: APIIntentResult?
 
-        init(owner: ServerID, generation: UInt64, started: ContinuousClock.Instant, sample: Task<ClientCount, Never>) {
+        init(owner: ServerID, generation: UInt64, started: ContinuousClock.Instant, probe: @escaping @MainActor () async -> ClientCount) {
             self.owner = owner
             self.generation = generation
             self.started = started
-            self.sample = sample
+            self.probe = probe
         }
     }
 

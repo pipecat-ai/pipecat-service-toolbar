@@ -71,7 +71,7 @@ final class AppModel {
                         return sample.inclusive[listener.port] ?? .unknown
                     }.value
                 },
-                start: { self.model($0).requestAPIStart() },
+                start: { await self.model($0).requestAPIStart(stillAuthorized: $1) },
                 stop: { self.model($0).requestAPIStop(expected: $1) })
         }
         var qualified: Set<Service> = []

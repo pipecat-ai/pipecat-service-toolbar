@@ -155,9 +155,9 @@ final class ServiceModel: Identifiable {
     }
     func stop() { driver.stop() }
 
-    func requestAPIStart() -> APIIntentResult {
+    func requestAPIStart(stillAuthorized: () -> Bool) async -> APIIntentResult {
         guard app?.phase == .ready, acceptsActions else { return .unavailable }
-        return driver.requestAPIStart()
+        return await driver.requestAPIStart(stillAuthorized: stillAuthorized)
     }
 
     func requestAPIStop(expected: ServerID?) -> APIIntentResult {

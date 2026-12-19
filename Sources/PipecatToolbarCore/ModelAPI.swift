@@ -114,10 +114,10 @@ public enum ModelAPI {
     @MainActor
     public static func control(
         target: String, authorization: String?, credentials: ModelControlAuthorization,
-        phase: () -> AppPhase, generation: () -> UInt64, state: (Service) -> LifecycleState?,
+        phase: @escaping @MainActor () -> AppPhase, generation: @escaping @MainActor () -> UInt64, state: (Service) -> LifecycleState?,
         instant: () -> ContinuousClock.Instant = { .now },
         probe: @escaping @MainActor (ServiceRunningInfo) async -> ClientCount,
-        start: (Service) -> APIIntentResult, stop: (Service, ServerID?) -> APIIntentResult
+        start: @MainActor (Service, () -> Bool) async -> APIIntentResult, stop: (Service, ServerID?) -> APIIntentResult
     ) async -> ModelAPIResponse {
         func rejection() -> ModelAPIResponse? {
             guard credentials.enabled else { return .error(403, "control_disabled") }
@@ -135,17 +135,31 @@ public enum ModelAPI {
             if let pending = credentials.checkingStops[service], pending.owner == owner, pending.generation == generation() {
                 return .error(409, "transition_conflict")
             }
-            return intentResponse(start(service))
+            let appEpoch = generation()
+            let authEpoch = credentials.epoch
+            var denial: ModelAPIResponse?
+            let result = await start(service) {
+                denial = rejection()
+                if denial == nil, credentials.epoch != authEpoch { denial = .error(403, "control_disabled") }
+                if denial == nil, generation() != appEpoch { denial = .error(503, "generation_changed") }
+                if denial == nil, let pending = credentials.checkingStops[service],
+                    pending.owner == owner, pending.generation == appEpoch {
+                    denial = .error(409, "transition_conflict")
+                }
+                return denial == nil
+            }
+            return denial ?? intentResponse(result)
         }
         if initial.phase == .running {
             guard let listener = readyListener(initial), let owner else { return .error(409, "ownership_changed") }
             let appEpoch = generation()
             let authEpoch = credentials.epoch
             let pending: ModelControlAuthorization.StopObservation
-            if let existing = credentials.checkingStops[service], existing.owner == owner, existing.generation == appEpoch {
+            if let existing = credentials.checkingStops[service], existing.owner == owner, existing.generation == appEpoch,
+                !existing.completed || existing.dispatched != nil {
                 pending = existing
             } else {
-                pending = .init(owner: owner, generation: appEpoch, started: instant(), sample: Task { await probe(listener) })
+                pending = .init(owner: owner, generation: appEpoch, started: instant(), probe: { await probe(listener) })
                 credentials.checkingStops[service] = pending
             }
             pending.waiters += 1
