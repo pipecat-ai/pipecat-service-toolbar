@@ -97,6 +97,12 @@ public final class ModelAPISocket: Sendable {
         source.setEventHandler {
             let client = accept(fd, nil, nil)
             guard client >= 0 else { return }
+            var uid = uid_t.max
+            var gid = gid_t.max
+            guard Self.authorizedPeer(result: getpeereid(client, &uid, &gid), uid: uid, owner: geteuid()) else {
+                close(client)
+                return
+            }
             guard slots.wait(timeout: .now()) == .success else {
                 close(client)
                 return
@@ -145,6 +151,16 @@ public final class ModelAPISocket: Sendable {
         guard lstat(url.path, &info) == 0, info.st_uid == geteuid(),
             info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o777 == 0o700
         else { throw POSIXError(.EACCES) }
+        // POSIX mode bits do not describe permissions granted by a Darwin extended ACL.
+        if let acl = acl_get_link_np(url.path, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(acl))
+            throw POSIXError(.EACCES)
+        }
+        guard errno == ENOENT else { throw failure() }
+    }
+
+    static func authorizedPeer(result: Int32, uid: uid_t, owner: uid_t) -> Bool {
+        result == 0 && uid == owner
     }
 
     private static func failure() -> POSIXError {
@@ -162,36 +178,55 @@ public final class ModelAPISocket: Sendable {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 1024)
         let end = ContinuousClock.now + .seconds(2)
-        var timeout = timeval(tv_sec: 2, tv_usec: 0)
-        guard
-            setsockopt(
-                fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0
-        else { return nil }
-        while data.count < 8192 && ContinuousClock.now < end {
-            let n = recv(fd, &buffer, buffer.count, 0)
-            guard n > 0 else { return nil }
+        while data.count < 8192 {
+            let milliseconds = headerWaitMilliseconds(remaining: ContinuousClock.now.duration(to: end))
+            guard milliseconds > 0 else { return nil }
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&descriptor, 1, milliseconds) > 0 else { return nil }
+            let n = recv(fd, &buffer, buffer.count, MSG_DONTWAIT)
+            guard n > 0, ContinuousClock.now < end else { return nil }
             data.append(contentsOf: buffer.prefix(n))
             if let end = data.range(of: Data("\r\n\r\n".utf8)) {
-                guard end.upperBound <= 8192,
+                guard end.upperBound == data.count, end.upperBound <= 8192,
                     let header = String(data: data[..<end.lowerBound], encoding: .utf8)
                 else { return nil }
-                let lines = header.components(separatedBy: "\r\n")
-                let parts = lines[0].split(separator: " ")
-                guard parts.count == 3, parts[2] == "HTTP/1.1" else { return nil }
-                var authorization: String?
-                for line in lines.dropFirst() {
-                    guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
-                        line[..<colon].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "!#$%&'*+-.^_`|~".contains($0)) })
-                    else { return nil }
-                    if line[..<colon].lowercased() == "authorization" {
-                        guard authorization == nil else { return nil }
-                        authorization = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-                    }
-                }
-                return (String(parts[0]), String(parts[1]), authorization)
+                return parseHeader(header)
             }
         }
         return nil
+    }
+
+    static func headerWaitMilliseconds(remaining: Duration) -> Int32 {
+        guard remaining > .zero else { return 0 }
+        let parts = remaining.components
+        let attosecondsPerMillisecond: Int64 = 1_000_000_000_000_000
+        let partial = (parts.attoseconds + attosecondsPerMillisecond - 1) / attosecondsPerMillisecond
+        return Int32(parts.seconds * 1000 + partial)
+    }
+
+    static func parseHeader(_ header: String) -> (String, String, String?)? {
+        let lines = header.components(separatedBy: "\r\n")
+        let parts = lines[0].split(separator: " ")
+        guard parts.count == 3, parts[2] == "HTTP/1.1" else { return nil }
+        var authorization: String?
+        var sawLength = false
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
+                line[..<colon].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "!#$%&'*+-.^_`|~".contains($0)) })
+            else { return nil }
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+            switch line[..<colon].lowercased() {
+            case "transfer-encoding": return nil
+            case "content-length":
+                guard !sawLength, !value.isEmpty, value.allSatisfy({ $0 == "0" }) else { return nil }
+                sawLength = true
+            case "authorization":
+                guard authorization == nil else { return nil }
+                authorization = value
+            default: break
+            }
+        }
+        return (String(parts[0]), String(parts[1]), authorization)
     }
 
     private static func reply(_ result: ModelAPIResponse, to fd: Int32) {

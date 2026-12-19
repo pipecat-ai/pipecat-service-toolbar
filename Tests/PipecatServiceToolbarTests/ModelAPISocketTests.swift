@@ -54,6 +54,46 @@ struct DiscoveryFixture {
 }
 
 struct ModelAPISocketTests {
+    @Test func headerAndPeerContract() {
+        for method in ["GET", "POST"] {
+            for (headers, valid) in [
+                ("", true), ("Content-Length: 0", true), ("content-length: 00", true),
+                ("Content-Length: 1", false), ("Content-Length: -1", false),
+                ("Content-Length:", false), ("Content-Length: 0\r\nContent-Length: 0", false),
+                ("Transfer-Encoding: chunked", false), ("Transfer-Encoding: identity\r\nContent-Length: 0", false),
+            ] {
+                let line = "\(method) /v1/models HTTP/1.1"
+                let header = headers.isEmpty ? line : line + "\r\n" + headers
+                #expect((ModelAPISocket.parseHeader(header) != nil) == valid)
+            }
+        }
+        for rc: Int32 in [0, -1] {
+            for uid: uid_t in [10, 11] {
+                #expect(ModelAPISocket.authorizedPeer(result: rc, uid: uid, owner: 10) == (rc == 0 && uid == 10))
+            }
+        }
+        for (remaining, wait) in [
+            (Duration.seconds(2), Int32(2000)), (.milliseconds(350), 350), (.nanoseconds(1), 1),
+            (.zero, 0), (.nanoseconds(-1), 0),
+        ] {
+            #expect(ModelAPISocket.headerWaitMilliseconds(remaining: remaining) == wait)
+        }
+    }
+
+    @Test func extendedDirectoryACLIsRefused() throws {
+        let world = try DiscoveryFixture()
+        defer { try? world.remove() }
+        try FileManager.default.createDirectory(at: world.directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        let chmod = Process()
+        chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmod.arguments = ["+a", "everyone allow search", world.directory.path]
+        try chmod.run()
+        chmod.waitUntilExit()
+        try #require(chmod.terminationStatus == 0)
+        #expect(throws: POSIXError.self) { try world.listen() }
+    }
+
     @Test func defaultLayoutInAnIsolatedHome() throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
