@@ -765,10 +765,19 @@ struct FooterBar: View {
     private var quitTitle: String { app.quitTitle }
 }
 
+struct IssuedModelToken {
+    let id: UUID
+    let token: String
+
+    func remaining(afterRevoking client: UUID) -> Self? {
+        client == id ? nil : self
+    }
+}
+
 private struct ModelControlPanel: View {
     @Environment(AppModel.self) private var app
     @State private var name = ""
-    @State private var secret: String?
+    @State private var secret: IssuedModelToken?
 
     var body: some View {
         @Bindable var credentials = app.controlCredentials
@@ -778,13 +787,14 @@ private struct ModelControlPanel: View {
             Toggle("Allow clients to start and stop models", isOn: $credentials.enabled)
             TextField("Client name", text: $name)
             Button("Issue Token") {
-                secret = credentials.issue(name: name).token
+                let issued = credentials.issue(name: name)
+                secret = IssuedModelToken(id: issued.id, token: issued.token)
                 name = ""
             }
             .disabled(!credentials.enabled || secret != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if let secret {
                 Text("Save this token now. It is shown once.")
-                Text(secret).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                Text(secret.token).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 Button("Done") { self.secret = nil }
             }
             List(credentials.clients) { client in
@@ -793,7 +803,7 @@ private struct ModelControlPanel: View {
                     Spacer()
                     Button("Revoke") {
                         credentials.revoke(client.id)
-                        secret = nil
+                        secret = secret?.remaining(afterRevoking: client.id)
                     }
                 }
             }

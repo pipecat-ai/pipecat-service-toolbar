@@ -34,6 +34,12 @@ struct PanelUsageIntegrationTests {
         var history: [ConnectionCountSample] { lock.withLock { samples } }
     }
 
+    @Test func revocationOnlyDismissesTheTokenBelongingToThatClient() {
+        let issued = IssuedModelToken(id: UUID(), token: "fixture-token")
+        #expect(issued.remaining(afterRevoking: UUID())?.token == issued.token)
+        #expect(issued.remaining(afterRevoking: issued.id) == nil)
+    }
+
     @Test(.timeLimit(.minutes(1))) func menuAndSocketUseTheSameTimedObservation() async throws {
         let files = try DiscoveryFixture()
         defer { try? files.remove() }
