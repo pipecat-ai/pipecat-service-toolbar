@@ -40,6 +40,8 @@ final class AppModel {
     @ObservationIgnored let prober: any HelloProber
     private let sampler: ServiceUsageSampler
     private let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
+    private let expirySleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
+    private let qualificationProbe: (@Sendable (Set<Service>) async -> Set<Service>)?
     private var usage: ServiceUsageSnapshot?
     private struct OwnedListener: Equatable {
         let id: ServerID
@@ -47,6 +49,7 @@ final class AppModel {
     }
     private var sampledListeners: [Service: OwnedListener] = [:]
     @ObservationIgnored private var usagePolling: Task<Void, Never>?
+    @ObservationIgnored private var usageExpiry: Task<Void, Never>?
     @ObservationIgnored private var apiSocket: ModelAPISocket?
 
     let controlCredentials: ModelControlAuthorization
@@ -63,7 +66,7 @@ final class AppModel {
             return await ModelAPI.control(
                 target: target, authorization: authorization, credentials: controlCredentials,
                 phase: { self.phase }, generation: { self.inventoryGeneration },
-                state: { self.model($0).driver.state },
+                state: { self.model($0).driver.observationState },
                 probe: { listener in
                     await Task.detached(priority: .utility) {
                         let sample = PortProbe.sample(owners: [listener.port: listener.pid],
@@ -77,23 +80,32 @@ final class AppModel {
         var qualified: Set<Service> = []
         if method == "GET", phase == .ready {
             await refreshUsage()
-            if phase == .ready, let manager, let path = URLComponents(string: target)?.percentEncodedPath {
-                let candidates = Set(services.filter {
-                    $0.isInstalled && (path == "/v1/models" || path == "/v1/models/\($0.service.rawValue)")
-                }.map(\.service))
+            if phase == .ready, let path = URLComponents(string: target)?.percentEncodedPath {
+                func installedCandidates() -> Set<Service> {
+                    Set(services.filter {
+                        $0.isInstalled && (path == "/v1/models" || path == "/v1/models/\($0.service.rawValue)")
+                    }.map(\.service))
+                }
+                let candidates = installedCandidates()
                 if !candidates.isEmpty {
                     let generation = inventoryGeneration
-                    qualified = await manager.qualifiedAPIStarts(for: candidates)
-                    if phase == .ready, generation != inventoryGeneration { return .error(503, "generation_changed") }
+                    if let qualificationProbe {
+                        qualified = await qualificationProbe(candidates)
+                    } else if let manager {
+                        qualified = await manager.qualifiedAPIStarts(for: candidates)
+                    }
+                    if phase == .ready, generation != inventoryGeneration || candidates != installedCandidates() {
+                        return .error(503, "generation_changed")
+                    }
                 }
             }
         }
-        return ModelAPI.respond(method: method, target: target, phase: phase, states: states, usage: currentUsage(),
+        return ModelAPI.respond(method: method, target: target, phase: phase, states: observationStates, usage: currentUsage(),
                                 qualifiedStarts: qualified)
     }
 
     private func syncListeners() {
-        let listeners: [Service: OwnedListener] = phase == .ready ? states.compactMapValues { state in
+        let listeners: [Service: OwnedListener] = phase == .ready ? observationStates.compactMapValues { state in
             guard let info = ModelAPI.readyListener(state), let id = state.server ?? state.native else { return nil }
             return OwnedListener(id: id, info: info)
         } : [:]
@@ -106,9 +118,17 @@ final class AppModel {
     }
 
     private func refreshUsage() async {
-        syncListeners()
+        usage = currentUsage()
         _ = await sampler.refresh()
         usage = currentUsage()
+        usageExpiry?.cancel()
+        if let deadline = sampler.expiryDeadline() {
+            usageExpiry = Task {
+                do { try await expirySleepUntil(deadline) } catch { return }
+                guard !Task.isCancelled else { return }
+                usage = currentUsage()
+            }
+        }
     }
 
     private func currentUsage() -> ServiceUsageSnapshot {
@@ -118,7 +138,7 @@ final class AppModel {
 
     func connectionLabel(_ model: ServiceModel) -> String {
         let snapshot = sampler.snapshot()
-        guard let running = model.running, sampledListeners[model.service]?.info == running,
+        guard let running = ModelAPI.readyListener(model.driver.observationState), sampledListeners[model.service]?.info == running,
             sampledListeners[model.service]?.id == (model.driver.state.server ?? model.driver.state.native),
             let usage, usage.generation == snapshot.generation,
             case .known(let count) = snapshot.counts[running.port]
@@ -146,10 +166,14 @@ final class AppModel {
         paths: AppPaths = .standard(), prober: any HelloProber = ExternalProbe(),
         preferences: UserDefaults = PreferencesDomain.defaults(),
         sampler: ServiceUsageSampler = ServiceUsageSampler(),
-        sleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { try await ContinuousClock().sleep(until: $0) }
+        sleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { try await ContinuousClock().sleep(until: $0) },
+        expirySleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { try await ContinuousClock().sleep(until: $0) },
+        qualificationProbe: (@Sendable (Set<Service>) async -> Set<Service>)? = nil
     ) {
         self.sampler = sampler
         self.sleepUntil = sleepUntil
+        self.expirySleepUntil = expirySleepUntil
+        self.qualificationProbe = qualificationProbe
         self.paths = paths
         self.prober = prober
         self.preferences = preferences
@@ -215,6 +239,10 @@ final class AppModel {
     /// Each service's lifecycle state, keyed by service (the quit guard's and the restore's input).
     private var states: [Service: LifecycleState] {
         Dictionary(uniqueKeysWithValues: services.map { ($0.service, $0.driver.state) })
+    }
+
+    private var observationStates: [Service: LifecycleState] {
+        Dictionary(uniqueKeysWithValues: services.map { ($0.service, $0.driver.observationState) })
     }
 
     var anyActive: Bool { counts.active > 0 }
@@ -421,6 +449,7 @@ final class AppModel {
 
     private func runShutdown() async {
         usagePolling?.cancel()
+        usageExpiry?.cancel()
         discovery.stop()
         sizes?.cancel()
         let manager = self.manager

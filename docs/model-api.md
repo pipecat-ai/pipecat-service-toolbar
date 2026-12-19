@@ -1,6 +1,6 @@
 # Local model discovery
 
-While the toolbar runs, local apps can send HTTP/1.1 requests over
+While the toolbar runs, local apps can send HTTP/1.1 requests with one valid Host header over
 `~/.pipecat-service-toolbar/api/v1.sock`.
 The toolbar creates the top-level directory and its `api/` subdirectory with mode 0700.
 The toolbar refuses either directory if it has an extended ACL and checks the peer UID on each connection.
@@ -95,7 +95,10 @@ Discovery reports `apiStartAvailable` and a nullable `apiStartDenialReason`
 for each installation. Currently only a Tone installation matching the pinned
 offline qualification can launch through the API. Starts never install
 packages or download weights. Control leaves the user's restore selections
-and last-used choices intact.
+and last-used choices intact. Qualification runs off the main actor. Start
+rechecks the client authorization, app generation, and service state before launch.
+Discovery returns HTTP 503 with `generation_changed` if installation candidates
+change during qualification. Retry to read the latest inventory.
 
 Repeating an intent whose requested state already holds returns HTTP 200 with
 `{"status":"already_satisfied"}`. An unqualified offline launch returns HTTP 409
@@ -106,4 +109,5 @@ detail to observe completion. Opposing transitions return 409. Stop checks
 the owned listener's established connections, including Try It, independently
 of discovery. Positive usage or replaced ownership returns 409. Unknown usage or a probe begun more
 than five seconds ago returns 503 and can be retried. Elapsed time includes system sleep. A client can still connect between the check
-and termination.
+and termination. Python services refresh their installation state after a stop
+completes, including any change to the cached model weights.

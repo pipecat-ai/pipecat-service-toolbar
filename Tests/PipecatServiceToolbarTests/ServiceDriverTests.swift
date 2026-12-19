@@ -16,6 +16,7 @@ import Testing
         private let lock = NSLock()
         private var exitWaiters: [CheckedContinuation<Int32, Never>] = []
         private var status: Int32?
+        var isRunning: Bool { lock.withLock { status == nil } }
         private(set) var stops = 0
         /// False: `stop()` only records the request; the test calls `exit`.
         var exitsOnStop = true
@@ -1602,6 +1603,19 @@ extension ServiceDriverTests {
         await until { driver.state.server == nil }
         #expect(driver.requestAPIStop(expected: nil) == .alreadySatisfied)
         #expect(driver.requestAPIStop(expected: owner) == .conflict)
+    }
+
+    @Test func observationDropsEndpointBeforeProcessExitDrainCompletes() async {
+        let process = FakeProcess()
+        let host = FakeHost()
+        let driver = makeDriver(process, host: host)
+        await startToRunning(driver, process)
+        #expect(ModelAPI.readyListener(driver.observationState) != nil)
+        process.exit(1)
+        #expect(driver.state.phase == .running)
+        #expect(ModelAPI.readyListener(driver.observationState) == nil)
+        await until { driver.state.server == nil }
+        #expect(ModelAPI.readyListener(driver.observationState) == nil)
     }
 
     @Test func apiStopKeepsUserRestoreMembershipThroughExit() async throws {

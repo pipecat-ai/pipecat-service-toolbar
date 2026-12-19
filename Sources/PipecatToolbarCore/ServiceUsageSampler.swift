@@ -56,6 +56,11 @@ public final class ServiceUsageSampler {
             counts: Dictionary(uniqueKeysWithValues: owners.keys.map { ($0, valid ? counts[$0] ?? .unknown : .unknown) }))
     }
 
+    public func expiryDeadline() -> ContinuousClock.Instant? {
+        guard let started, instant() - started <= .seconds(5) else { return nil }
+        return started + .seconds(5) + .nanoseconds(1)
+    }
+
     /// Schedule from probe start. Skip missed ticks when a slow probe spans polling intervals.
     public func nextPanelRefresh() -> ContinuousClock.Instant {
         let current = instant()

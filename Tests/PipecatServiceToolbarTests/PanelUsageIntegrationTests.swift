@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import Observation
 import Testing
 
 @testable import PipecatServiceToolbar
@@ -16,6 +17,9 @@ struct PanelUsageIntegrationTests {
         private let lock = NSLock()
         private var elapsed = Duration.zero
         private var samples: [ConnectionCountSample] = []
+        private var notified = false
+        func notify() { lock.withLock { notified = true } }
+        var wasNotified: Bool { lock.withLock { notified } }
 
         var instant: ContinuousClock.Instant { lock.withLock { origin + elapsed } }
         func advance(_ duration: Duration) { lock.withLock { elapsed += duration } }
@@ -38,6 +42,88 @@ struct PanelUsageIntegrationTests {
         let issued = IssuedModelToken(id: UUID(), token: "fixture-token")
         #expect(issued.remaining(afterRevoking: UUID())?.token == issued.token)
         #expect(issued.remaining(afterRevoking: issued.id) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func discoveryRejectsInventoryChangesDuringQualification() async throws {
+        let files = try DiscoveryFixture()
+        defer { try? files.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let started = AsyncStream<Set<Service>>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let app = AppModel(paths: .standard(supportOverride: files.root), prober: NoExternalListeners(),
+            preferences: defaults, qualificationProbe: { candidates in
+                started.continuation.yield(candidates)
+                if !candidates.contains(.tone) {
+                    for await _ in release.stream { break }
+                }
+                return candidates.intersection([.tone])
+            })
+        app.finishPreviewBootstrap()
+        func install(_ service: Service) {
+            var state = LifecycleState(info: service.info)
+            state.phase = .installed
+            state.environment = .ready(ServiceLifecycleTests.marker)
+            state.requested = true
+            app.model(service).driver.setPreviewState(state)
+        }
+        install(.kokoro)
+        try app.startModelAPI(path: files.socket)
+        let get = Task.detached { try files.python("assert request('/v1/models') == (503, {'error': 'generation_changed'})") }
+        var starts = started.stream.makeAsyncIterator()
+        #expect(await starts.next() == [.kokoro])
+        install(.tone)
+        release.continuation.yield()
+        try await get.value
+        try await Task.detached { try files.python("""
+            status, body = request('/v1/models')
+            assert status == 200
+            tone = next(row for row in body['models'] if row['id'] == 'tone')
+            assert tone['apiStartAvailable'] is True and tone['apiStartDenialReason'] is None
+            """) }.value
+        await app.shutdownAll()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func sampleExpiryInvalidatesObservedConnectionLabelWithoutAnotherProbe() async throws {
+        let directory = try DiscoveryFixture()
+        defer { try? directory.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clock = Fixture()
+        let deadlines = AsyncStream<ContinuousClock.Instant>.makeStream()
+        let expire = AsyncStream<Void>.makeStream()
+        let sampler = ServiceUsageSampler(instant: { clock.instant }, probe: { clock.probe($0) })
+        let app = AppModel(paths: .standard(supportOverride: directory.root), prober: NoExternalListeners(),
+            preferences: defaults, sampler: sampler,
+            sleepUntil: { _ in try await Task.sleep(for: .seconds(60)) },
+            expirySleepUntil: { deadline in
+                deadlines.continuation.yield(deadline)
+                for await _ in expire.stream { return }
+            })
+        app.finishPreviewBootstrap()
+        let model = app.model(.tone)
+        var state = LifecycleState(info: Service.tone.info)
+        state.phase = .running
+        state.server = ServerID(1)
+        state.running = .init(pid: 162, port: 19011, rate: 24000, model: nil, since: Date())
+        model.driver.setPreviewState(state)
+        app.panelVisibilityChanged(true)
+        var iterator = deadlines.stream.makeAsyncIterator()
+        #expect(await iterator.next() == clock.origin + .seconds(5) + .nanoseconds(1))
+        let label = withObservationTracking { app.connectionLabel(model) } onChange: {
+            clock.notify()
+        }
+        #expect(label == "2 connections")
+        clock.advance(.seconds(5))
+        expire.continuation.yield()
+        await ServiceDriverTests().until { clock.wasNotified }
+        #expect(clock.wasNotified)
+        #expect(app.connectionLabel(model) == "Connections unknown")
+        #expect(clock.history.count == 1)
+        app.panelVisibilityChanged(false)
+        await app.shutdownAll()
     }
 
     @Test(.timeLimit(.minutes(1))) func menuAndSocketUseTheSameTimedObservation() async throws {

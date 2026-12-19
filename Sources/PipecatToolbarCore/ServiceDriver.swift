@@ -27,6 +27,7 @@ extension EnvironmentManager: ServiceEnvironment {}
 /// A supervised server process (`Subprocess`).
 public protocol ServerProcess: AnyObject, Sendable {
     var pid: Int32 { get }
+    var isRunning: Bool { get }
     var stdout: AsyncStream<String> { get }
     var stderr: AsyncStream<String> { get }
     func run() throws
@@ -142,6 +143,13 @@ public final class ServiceDriver {
     }
 
     private var environment: (any ServiceEnvironment)? { host?.serviceEnvironment }
+
+    /// The process can exit while its final supervised events are still draining.
+    public var observationState: LifecycleState {
+        var observed = state
+        if server?.isRunning == false { observed.running = nil }
+        return observed
+    }
 
     // MARK: - Events
 
