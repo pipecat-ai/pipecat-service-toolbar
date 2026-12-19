@@ -15,6 +15,22 @@ public struct ModelAPIResponse: Sendable {
 }
 
 public enum ModelAPI {
+    private enum RuntimeState: String {
+        case stopped, ready, starting, stopping, removing, installing, failed, unavailable
+        case needsModel = "needs_model"
+        case portConflict = "port_conflict"
+    }
+
+    private static func validFilter(_ item: URLQueryItem) -> Bool {
+        guard let value = item.value else { return false }
+        switch item.name {
+        case "kind": return ServiceKind(rawValue: value) != nil
+        case "state": return RuntimeState(rawValue: value) != nil
+        case "connected": return value == "true"
+        default: return false
+        }
+    }
+
     public static func readyListener(_ state: LifecycleState) -> ServiceRunningInfo? {
         state.phase == .running && ServiceCounts.isOwned(state) ? state.running : nil
     }
@@ -32,8 +48,7 @@ public enum ModelAPI {
         guard path.starts(with: ["", "v1", "models"]) else { return .error(404, "not_found") }
         let filters = url.queryItems ?? []
         guard
-            filters.allSatisfy({ ["kind", "state", "connected"].contains($0.name) && $0.value != nil }),
-            filters.allSatisfy({ $0.name != "connected" || $0.value == "true" }),
+            filters.allSatisfy(validFilter),
             filters.isEmpty || path.count == 3
         else { return .error(400, "invalid_filter") }
         var rows: [[String: Any]] = []
@@ -44,8 +59,8 @@ public enum ModelAPI {
             let info = ServiceCatalog.info(for: service)
             let running = readyListener(state)
             let status =
-                state.phase == .running && running == nil ? "unavailable" : runtimeState(state.phase)
-            var count: Int? = running == nil && state.phase != .running && state.phase != .stopping ? 0 : nil
+                state.phase == .running && running == nil ? "unavailable" : runtimeState(state.phase).rawValue
+            var count: Int? = !ServiceCounts.isOwned(state) && state.phase != .running && state.phase != .stopping ? 0 : nil
             if let running, case .known(let value) = usage.counts[running.port] { count = value }
             let endpoint = running.map { "ws://\(ServiceCatalog.host):\($0.port)/" }
             let observedAt = running.flatMap { _ in usage.observedAt?.ISO8601Format() }
@@ -62,7 +77,7 @@ public enum ModelAPI {
                     var format: [String: Any] = ["encoding": "pcm16le", "channels": 1]
                     if info.kind == .stt { format["sampleRate"] = 16000 }
                     let defaults: [String: Any] = [
-                        "modelID": info.displayModel as Any,
+                        "modelID": info.expectedModel as Any,
                         "protocol": ServerHelloFrame.supportedProtocolVersion,
                         "streaming": info.streaming, "port": info.port, "audioFormat": format,
                     ]
@@ -177,18 +192,18 @@ public enum ModelAPI {
         }
     }
 
-    private static func runtimeState(_ phase: ServicePhase) -> String {
+    private static func runtimeState(_ phase: ServicePhase) -> RuntimeState {
         switch phase {
-        case .installed: "stopped"
-        case .running: "ready"
-        case .starting: "starting"
-        case .stopping: "stopping"
-        case .needsModel: "needs_model"
-        case .removing: "removing"
-        case .installing: "installing"
+        case .installed: .stopped
+        case .running: .ready
+        case .starting: .starting
+        case .stopping: .stopping
+        case .needsModel: .needsModel
+        case .removing: .removing
+        case .installing: .installing
         case .failed(let error):
-            if case .portBusy = error.kind { "port_conflict" } else { "failed" }
-        default: "unavailable"
+            if case .portBusy = error.kind { .portConflict } else { .failed }
+        default: .unavailable
         }
     }
 }

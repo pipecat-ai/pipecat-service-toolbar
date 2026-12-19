@@ -17,6 +17,34 @@ extension DiscoveryFixture {
 }
 
 struct ModelAPITests {
+    @Test func discoveryContractMatrix() throws {
+        let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:])
+        func response(_ target: String, _ states: [Service: LifecycleState] = [:]) -> ModelAPIResponse {
+            ModelAPI.respond(method: "GET", target: target, phase: .ready, states: states, usage: usage)
+        }
+        for service in Service.allCases {
+            let states = [service: ServiceLifecycleTests.state(.installed, info: service.info, server: nil)]
+            let result = response("/v1/models/\(service.rawValue)/config", states)
+            let json = try #require(JSONSerialization.jsonObject(with: result.body) as? [String: Any])
+            let defaults = try #require(json["defaults"] as? [String: Any])
+            #expect(defaults["modelID"] as? String == service.info.expectedModel)
+        }
+        for filter in ["kind=", "kind=invalid", "state=", "state=invalid", "connected=false", "other=true"] {
+            #expect(response("/v1/models?" + filter).status == 400)
+        }
+        for state in ["ready", "stopped", "starting", "stopping", "needs_model", "installing", "removing", "failed", "port_conflict", "unavailable"] {
+            for kind in ServiceKind.allCases {
+                #expect(response("/v1/models?kind=\(kind.rawValue)&state=\(state)&connected=true").status == 200)
+            }
+        }
+        for owner in [nil, ServerID(1)] {
+            let state = ServiceLifecycleTests.state(.removing, server: owner)
+            let result = response("/v1/models/tone", [.tone: state])
+            let json = try #require(JSONSerialization.jsonObject(with: result.body) as? [String: Any])
+            #expect((json["connectionCount"] as? Int) == (owner == nil ? 0 : nil))
+        }
+    }
+
     @Test func unavailablePhasesAndEmptyInventory() throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
