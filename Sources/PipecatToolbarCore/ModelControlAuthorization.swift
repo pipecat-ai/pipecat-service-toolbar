@@ -26,13 +26,15 @@ public final class ModelControlAuthorization {
     final class StopObservation {
         let owner: ServerID
         let generation: UInt64
+        let started: ContinuousClock.Instant
         let sample: Task<ClientCount, Never>
         var waiters = 0
         var dispatched: APIIntentResult?
 
-        init(owner: ServerID, generation: UInt64, sample: Task<ClientCount, Never>) {
+        init(owner: ServerID, generation: UInt64, started: ContinuousClock.Instant, sample: Task<ClientCount, Never>) {
             self.owner = owner
             self.generation = generation
+            self.started = started
             self.sample = sample
         }
     }

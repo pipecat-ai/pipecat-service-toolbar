@@ -52,6 +52,7 @@ struct ModelControlAuthorizationTests {
         var duringProbe: () async -> Void = {}
         var stateReads = 0
         var count: ClientCount = .known(0)
+        var now = ContinuousClock.now
         var probes = 0
         var starts = 0
         var stops = 0
@@ -81,7 +82,7 @@ struct ModelControlAuthorizationTests {
                     self.stateReads += 1
                     return service == .tone ? self.replacement ?? self.driver.state : nil
                 },
-                probe: { running in
+                instant: { self.now }, probe: { running in
                     #expect(running.pid == self.driver.state.running?.pid)
                     self.probes += 1
                     await Task.yield()
@@ -243,7 +244,7 @@ struct ModelControlAuthorizationTests {
         #expect(world.probes == 1 && world.stops == 1)
     }
 
-    enum Change: CaseIterable { case busy, unknown, replacement, revoked, disabled, resetting, shutdown, generation }
+    enum Change: CaseIterable { case busy, unknown, expired, replacement, revoked, disabled, resetting, shutdown, generation }
     @Test(arguments: Change.allCases)
     func deniedStopPreservesOwner(change: Change) async throws {
         let world = World()
@@ -258,6 +259,7 @@ struct ModelControlAuthorizationTests {
         world.duringProbe = {
             switch change {
             case .busy: world.count = .known(1)
+            case .expired: world.now += .seconds(6)
             case .unknown: world.count = .unknown
             case .replacement:
                 world.replacement = world.driver.state
@@ -275,10 +277,15 @@ struct ModelControlAuthorizationTests {
         case .busy, .replacement: 409
         case .revoked: 401
         case .disabled: 403
-        case .unknown, .resetting, .shutdown, .generation: 503
+        case .unknown, .expired, .resetting, .shutdown, .generation: 503
         }
         #expect(response.status == expected)
         #expect(world.probes == 1 && world.stops == 0)
         #expect(world.driver.state.server == owner && world.driver.state.phase == .running && world.process.stops == 0)
+        if change == .expired {
+            world.duringProbe = {}
+            #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + client.token).status == 202)
+            #expect(world.probes == 2 && world.stops == 1)
+        }
     }
 }

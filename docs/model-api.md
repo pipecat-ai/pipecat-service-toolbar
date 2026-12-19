@@ -94,6 +94,6 @@ and last-used choices intact.
 A completed intent returns 200. A transition returns 202. Poll the model
 detail to observe completion. Opposing transitions return 409. Stop checks
 the owned listener's established connections, including Try It, independently
-of discovery. Positive usage or replaced ownership returns 409. Unknown usage
-returns 503 and can be retried. A client can still connect between the check
+of discovery. Positive usage or replaced ownership returns 409. Unknown usage or a probe begun more
+than five seconds ago returns 503 and can be retried. Elapsed time includes system sleep. A client can still connect between the check
 and termination.

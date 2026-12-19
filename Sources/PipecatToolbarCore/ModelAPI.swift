@@ -100,6 +100,7 @@ public enum ModelAPI {
     public static func control(
         target: String, authorization: String?, credentials: ModelControlAuthorization,
         phase: () -> AppPhase, generation: () -> UInt64, state: (Service) -> LifecycleState?,
+        instant: () -> ContinuousClock.Instant = { .now },
         probe: @escaping @MainActor (ServiceRunningInfo) async -> ClientCount,
         start: (Service) -> APIIntentResult, stop: (Service, ServerID?) -> APIIntentResult
     ) async -> ModelAPIResponse {
@@ -129,7 +130,7 @@ public enum ModelAPI {
             if let existing = credentials.checkingStops[service], existing.owner == owner, existing.generation == appEpoch {
                 pending = existing
             } else {
-                pending = .init(owner: owner, generation: appEpoch, sample: Task { await probe(listener) })
+                pending = .init(owner: owner, generation: appEpoch, started: instant(), sample: Task { await probe(listener) })
                 credentials.checkingStops[service] = pending
             }
             pending.waiters += 1
@@ -152,6 +153,7 @@ public enum ModelAPI {
             guard currentOwner == owner,
                 current.phase == .stopping || readyListener(current) == listener
             else { return .error(409, "ownership_changed") }
+            guard instant() - pending.started <= .seconds(5) else { return .error(503, "usage_unknown") }
             switch count {
             case .unknown: return .error(503, "usage_unknown")
             case .known(let value) where value != 0: return .error(409, "model_busy")
