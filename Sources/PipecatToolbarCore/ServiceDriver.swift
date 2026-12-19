@@ -275,7 +275,7 @@ public final class ServiceDriver {
         switch state.phase {
         case .running where state.server != nil || state.native != nil:
             return .alreadySatisfied
-        case .starting where state.apiStarted:
+        case .starting where ServiceCounts.isOwned(state):
             return .accepted
         case .installed, .failed:
             guard host?.servicePaths != nil, ServiceLifecycle.isCurrent(.apiStartRequested, in: state) else { return .conflict }
@@ -304,6 +304,7 @@ public final class ServiceDriver {
         guard let expected else {
             switch state.phase {
             case .installed, .notInstalled, .needsModel: return .alreadySatisfied
+            case .failed where state.install == nil && state.removal == nil: return .alreadySatisfied
             default: return .conflict
             }
         }

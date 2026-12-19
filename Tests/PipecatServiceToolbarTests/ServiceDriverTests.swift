@@ -1538,6 +1538,7 @@ import Testing
         driver.userStart()
         await until { !host.externalProbes.isEmpty }
         #expect(driver.state.isActive && store.writes == [.kokoro])
+        #expect(driver.requestAPIStart() == .conflict)
         environment.arm()  // the re-read Stop issues now blocks in its cache probe
         driver.stop()
         #expect(driver.state.phase == .checking, "\(driver.state.phase)")
@@ -1558,6 +1559,7 @@ import Testing
         await driver.refresh()
         driver.userStart()
         #expect(driver.state.isActive, "\(driver.state.phase)")
+        #expect(driver.requestAPIStart() == .accepted)
         #expect(store.writes == [.appleSpeech])
         #expect(store.lastUsed(.stt) == .appleSpeech)
     }
@@ -1586,6 +1588,22 @@ extension ServiceDriver {
 }
 
 extension ServiceDriverTests {
+    @Test(arguments: [StartOrigin.user, .restore])
+    func repeatedIntentsAcrossOwnedStartupAndCrash(origin: StartOrigin) async throws {
+        let host = FakeHost()
+        let process = FakeProcess()
+        let driver = makeDriver(process, host: host)
+        await driver.refresh()
+        driver.start(origin: origin)
+        let owner = try #require(driver.state.server)
+        #expect(driver.requestAPIStart() == .accepted)
+        #expect(driver.requestAPIStop(expected: owner) == .conflict)
+        process.exit(1)
+        await until { driver.state.server == nil }
+        #expect(driver.requestAPIStop(expected: nil) == .alreadySatisfied)
+        #expect(driver.requestAPIStop(expected: owner) == .conflict)
+    }
+
     @Test func apiStopKeepsUserRestoreMembershipThroughExit() async throws {
         let wanted = MemoryWantedStore()
         let host = FakeHost()
