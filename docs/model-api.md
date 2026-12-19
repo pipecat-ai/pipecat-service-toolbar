@@ -3,6 +3,7 @@
 While the toolbar runs, local apps can send HTTP/1.1 requests over
 `~/.pipecat-service-toolbar/api/v1.sock`.
 The toolbar creates the top-level directory and its `api/` subdirectory with mode 0700.
+The toolbar refuses either directory if it has an extended ACL and checks the peer UID on each connection.
 The socket and its sibling `.lock` file use mode 0600. Tests can supply a temporary
 home to `ModelAPISocket.defaultPath(home:)`. Darwin limits this socket path to 103
 UTF-8 bytes. Setup errors, including an oversized path, appear in the app log.
@@ -91,9 +92,11 @@ offline qualification can launch through the API. Starts never install
 packages or download weights. Control leaves the user's restore selections
 and last-used choices intact.
 
-Completed intents return 200. Apple Speech stops synchronously and returns
-status `completed`. Transitions still in progress, including subprocess
-shutdown, return 202. Poll the model
+Repeating an intent whose requested state already holds returns HTTP 200 with
+`{"status":"already_satisfied"}`. An unqualified offline launch returns HTTP 409
+with `{"error":"start_unqualified","reason":"…"}`, where `reason` explains the denial.
+Apple Speech stops synchronously and returns HTTP 200 with `{"status":"completed"}`. Transitions still in progress, including subprocess
+shutdown, return 202 with `{"status":"accepted"}`. Poll the model
 detail to observe completion. Opposing transitions return 409. Stop checks
 the owned listener's established connections, including Try It, independently
 of discovery. Positive usage or replaced ownership returns 409. Unknown usage or a probe begun more

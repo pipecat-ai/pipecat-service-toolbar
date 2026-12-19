@@ -1,11 +1,11 @@
 # First-party local model API
 
-**Status**: Not Started
+**Status**: Implementation complete. Pre-merge review in progress.
 **Component**: Service lifecycle
 **Plan format**: 2
 **Branch**: feature/toolbar-model-api
 **Created**: 2026-12-17
-**Completed**: YYYY-MM-DD (fill when done)
+**Completed**: Pending final review
 
 ## Objective
 
@@ -154,7 +154,7 @@ Backend offline guarantees require qualification during implementation. Unsuppor
 
 ## Final Results
 
-All four implementation phases have checkpoints. Final CI parity is pending.
+All four implementation phases have checkpoints. The local CI-equivalent checks passed on 2026-12-19, including the receipt-required Swift suite and the app build.
 The implementation-review follow-ups now cover shared stop dispatch and reservation lifetime,
 qualified Tone retry after bind failure, and required receipt checks in macOS CI. AppModel
 integration tests cover polling deadlines, closed-panel idle behavior, and discovery and panel
