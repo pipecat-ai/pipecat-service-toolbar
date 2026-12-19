@@ -154,6 +154,11 @@ public actor EnvironmentManager {
         paths.envDir(.tone).appending(path: ".offline-tone-v1")
     }
 
+    /// Discovery verifies files on the environment actor. Launch verifies them again at dispatch.
+    public func qualifiedAPIStarts(for candidates: Set<Service>) -> Set<Service> {
+        candidates.filter { qualifiedAPIStartSpec(for: $0, port: $0.info.port) != nil }
+    }
+
     public nonisolated func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? {
         guard service == .tone, isRequested(service), case .ready(let marker) = environmentStatus(service),
             marker.python == "3.12.14", matchesToneQualification,

@@ -74,10 +74,21 @@ final class AppModel {
                 start: { self.model($0).requestAPIStart() },
                 stop: { self.model($0).requestAPIStop(expected: $1) })
         }
-        if method == "GET", phase == .ready { await refreshUsage() }
-        let snapshot = currentUsage()
-        let qualified = Set(services.lazy.filter { $0.isInstalled && $0.apiStartDenialReason == nil }.map(\.service))
-        return ModelAPI.respond(method: method, target: target, phase: phase, states: states, usage: snapshot,
+        var qualified: Set<Service> = []
+        if method == "GET", phase == .ready {
+            await refreshUsage()
+            if phase == .ready, let manager, let path = URLComponents(string: target)?.percentEncodedPath {
+                let candidates = Set(services.filter {
+                    $0.isInstalled && (path == "/v1/models" || path == "/v1/models/\($0.service.rawValue)")
+                }.map(\.service))
+                if !candidates.isEmpty {
+                    let generation = inventoryGeneration
+                    qualified = await manager.qualifiedAPIStarts(for: candidates)
+                    if phase == .ready, generation != inventoryGeneration { return .error(503, "generation_changed") }
+                }
+            }
+        }
+        return ModelAPI.respond(method: method, target: target, phase: phase, states: states, usage: currentUsage(),
                                 qualifiedStarts: qualified)
     }
 

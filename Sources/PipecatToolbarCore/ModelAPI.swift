@@ -9,7 +9,7 @@ public struct ModelAPIResponse: Sendable {
         body = try! JSONSerialization.data(withJSONObject: object)
     }
 
-    static func error(_ status: Int, _ code: String) -> Self {
+    package static func error(_ status: Int, _ code: String) -> Self {
         Self(status, ["error": code])
     }
 }

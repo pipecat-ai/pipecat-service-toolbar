@@ -78,7 +78,7 @@ extension OfflineStartTests {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
         || FileManager.default.fileExists(atPath: stagedWheels.appending(path: wheelName).path)))
-    func qualifiedSpecRequiresExactWheelConstraintsAndReceipt() throws {
+    func qualifiedSpecRequiresExactWheelConstraintsAndReceipt() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
         let paths = AppPaths(supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"))
@@ -99,6 +99,7 @@ extension OfflineStartTests {
         let receipt = paths.envDir(.tone).appending(path: ".offline-tone-v1")
         let hash = SHA256.hash(data: try Data(contentsOf: marker)).map { String(format: "%02x", $0) }.joined()
         try hash.write(to: receipt, atomically: true, encoding: .utf8)
+        #expect(await manager.qualifiedAPIStarts(for: [.tone, .kokoro]) == [.tone])
         let approved = try #require(spec())
         #expect(approved.executable.path == "/usr/bin/sandbox-exec")
         #expect(approved.arguments.contains(where: { $0.contains("(deny network-outbound)") && $0.contains("(deny file-write*)") }))
@@ -107,6 +108,7 @@ extension OfflineStartTests {
             let original = try Data(contentsOf: file)
             try (original + Data([10])).write(to: file)
             #expect(spec() == nil, "\(file.lastPathComponent)")
+            #expect(await manager.qualifiedAPIStarts(for: [.tone]).isEmpty)
             try original.write(to: file)
             #expect(spec() != nil)
         }

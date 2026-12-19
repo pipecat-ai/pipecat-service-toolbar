@@ -155,11 +155,6 @@ final class ServiceModel: Identifiable {
     }
     func stop() { driver.stop() }
 
-    var apiStartDenialReason: String? {
-        serviceEnvironment?.qualifiedAPIStartSpec(for: service, port: info.port) == nil
-            ? service.apiStartDenialReason : nil
-    }
-
     func requestAPIStart() -> APIIntentResult {
         guard app?.phase == .ready, acceptsActions else { return .unavailable }
         return driver.requestAPIStart()
