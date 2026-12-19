@@ -74,21 +74,24 @@ import Testing
 extension OfflineStartTests {
     nonisolated static let stagedWheels = URL(filePath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().appending(path: ".build/app-staging/wheels")
-    nonisolated static let wheelName = "pipecat_local_tts_server-0.10.1-py3-none-any.whl"
+    nonisolated static let manifest = stagedWheels.appending(path: "MANIFEST")
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
-        || FileManager.default.fileExists(atPath: stagedWheels.appending(path: wheelName).path)))
-    func qualifiedSpecRequiresExactWheelConstraintsAndReceipt() async throws {
+        || FileManager.default.fileExists(atPath: manifest.path)), arguments: [false, true], [false, true])
+    func qualifiedSpecRequiresExactWheelConstraintsAndReceipt(moveWheel: Bool, moveConstraints: Bool) async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
         let paths = AppPaths(supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"))
         try fm.createDirectory(at: paths.python(.tone).deletingLastPathComponent(), withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         try fm.createSymbolicLink(at: paths.python(.tone), withDestinationURL: URL(filePath: "/usr/bin/true"))
-        let wheel = root.appending(path: Self.wheelName)
+        let wheelName = try String(contentsOf: Self.manifest, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let wheel = root.appending(path: moveWheel ? "next-" + wheelName : wheelName)
         let constraints = root.appending(path: "constraints.txt")
-        for file in [wheel, constraints] {
-            try fm.copyItem(at: Self.stagedWheels.appending(path: file.lastPathComponent), to: file)
+        try fm.copyItem(at: Self.stagedWheels.appending(path: wheelName), to: wheel)
+        try fm.copyItem(at: Self.stagedWheels.appending(path: "constraints.txt"), to: constraints)
+        for (changed, file) in [(moveWheel, wheel), (moveConstraints, constraints)] where changed {
+            try (Data(contentsOf: file) + Data([10])).write(to: file)
         }
         let tools = Tools(uv: URL(filePath: "/unused"), wheel: wheel, constraints: constraints, source: .bundle)
         let manager = EnvironmentManager(paths: paths, tools: tools)
@@ -99,18 +102,29 @@ extension OfflineStartTests {
         let receipt = paths.envDir(.tone).appending(path: ".offline-tone-v1")
         let hash = SHA256.hash(data: try Data(contentsOf: marker)).map { String(format: "%02x", $0) }.joined()
         try hash.write(to: receipt, atomically: true, encoding: .utf8)
-        #expect(await manager.qualifiedAPIStarts(for: [.tone, .kokoro]) == [.tone])
-        let approved = try #require(spec())
-        #expect(approved.executable.path == "/usr/bin/sandbox-exec")
-        #expect(approved.arguments.contains(where: { $0.contains("(deny network-outbound)") && $0.contains("(deny file-write*)") }))
-        #expect(approved.environment["HF_HUB_OFFLINE"] == "1")
+        func digest(_ file: URL) throws -> String {
+            SHA256.hash(data: try Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined()
+        }
+        let wheelHash = try digest(wheel)
+        let constraintsHash = try digest(constraints)
+        let qualified = wheelHash == "52be38c2732158e999d27f9d7c1770cad43f97bbf123bbeeab80ce4f5ce7fb2d"
+            && constraintsHash == "f684e8ce29c76c45e30a0c6082d01837de474158cf6d80f55852d1003c96fe88"
+        #expect(await manager.qualifiedAPIStarts(for: [.tone, .kokoro]) == (qualified ? [.tone] : []))
+        if qualified {
+            let approved = try #require(spec())
+            #expect(approved.executable.path == "/usr/bin/sandbox-exec")
+            #expect(approved.arguments.contains(where: { $0.contains("(deny network-outbound)") && $0.contains("(deny file-write*)") }))
+            #expect(approved.environment["HF_HUB_OFFLINE"] == "1")
+        } else {
+            #expect(spec() == nil)
+        }
         for file in [wheel, constraints, receipt, marker] {
             let original = try Data(contentsOf: file)
             try (original + Data([10])).write(to: file)
             #expect(spec() == nil, "\(file.lastPathComponent)")
             #expect(await manager.qualifiedAPIStarts(for: [.tone]).isEmpty)
             try original.write(to: file)
-            #expect(spec() != nil)
+            #expect((spec() != nil) == qualified)
         }
     }
 }
