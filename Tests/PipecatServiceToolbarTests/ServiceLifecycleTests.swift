@@ -239,8 +239,8 @@ import Testing
         case .removalResumed, .removalFailed, .removalFinished: .removal
         case .ready, .supervisedError, .readyTimedOut, .exited: .server
         case .nativeBound, .nativeFailed: .native
-        case .refreshRequested, .environmentChanged, .installRequested, .cancelInstallRequested, .startRequested,
-            .launched, .launchFailed, .nativeLaunched, .stopRequested, .shutdownRequested, .shutdownServers,
+        case .refreshRequested, .environmentChanged, .installRequested, .cancelInstallRequested, .startRequested, .apiStartRequested,
+            .launched, .launchFailed, .nativeLaunched, .stopRequested, .apiStopRequested, .shutdownRequested, .shutdownServers,
             .removeRequested, .dismissFailure, .tryItRequested:
             .none
         }
@@ -252,8 +252,8 @@ import Testing
         // `externalLostBelowTheThresholdLeavesTheEpoch` pins.
         case .cancelInstallRequested, .environmentRead, .supervisedError, .tryItRequested: true
         case .refreshRequested, .refreshed, .environmentChanged, .installRequested, .installStage, .installEnded,
-            .appleSpeechInstallEnded, .startRequested, .portOwnerFound, .launched, .launchFailed, .nativeLaunched,
-            .nativeBound, .nativeFailed, .ready, .readyTimedOut, .exited, .stopRequested, .shutdownRequested,
+            .appleSpeechInstallEnded, .startRequested, .apiStartRequested, .portOwnerFound, .launched, .launchFailed, .nativeLaunched,
+            .nativeBound, .nativeFailed, .ready, .readyTimedOut, .exited, .stopRequested, .apiStopRequested, .shutdownRequested,
             .shutdownServers, .removeRequested, .removalResumed, .removalFailed, .removalFinished, .dismissFailure,
             .externalFound, .externalLost, .startProbeResult:
             false
@@ -291,6 +291,8 @@ import Testing
         case .installStage: return .installStage(.packages, install: installTag - d)
         case .installEnded: return .installEnded(.finished, then: .refreshThenStart, install: installTag - d)
         case .appleSpeechInstallEnded: return .appleSpeechInstallEnded(.cancelled, install: installTag - d)
+        case .apiStartRequested: return .apiStartRequested
+        case .apiStopRequested: return .apiStopRequested(id)
         case .startRequested: return .startRequested(appAvailable: true, managerAvailable: true, portFree: false)
         case .portOwnerFound: return .portOwnerFound(PortProbe.Owner(), probe: probeTag - d)
         case .startProbeResult: return .startProbeResult(tag: probeTag - d, outcome: .unreachable)
@@ -336,7 +338,7 @@ import Testing
     /// non-owning one changes no phase, no owner slot and no `requested`, and
     /// issues no tagged work.
     @Test func everyKindIsClassified() {
-        #expect(LifecycleEvent.Kind.allCases.count == 32)
+        #expect(LifecycleEvent.Kind.allCases.count == 34)
         for kind in LifecycleEvent.Kind.allCases {
             #expect(kind.owner == Self.expectedOwner(kind), "\(kind) owner")
             #expect(kind.isNonOwning == Self.expectedNonOwning(kind), "\(kind) non-owning")
@@ -344,7 +346,7 @@ import Testing
             #expect(kind.keepsEpochWhenItOnlyCounts == (kind == .externalLost), "\(kind) count-only")
             #expect(
                 kind.changesExternalEpoch
-                    == [.startRequested, .installRequested, .stopRequested, .shutdownRequested, .shutdownServers,
+                    == [.startRequested, .apiStartRequested, .installRequested, .stopRequested, .apiStopRequested, .shutdownRequested, .shutdownServers,
                         .removeRequested].contains(kind), "\(kind) external epoch")
             #expect(Self.sample(kind, stale: false).kind == kind, "\(kind) sample")
             // A probe lives only in `.starting`.
@@ -359,7 +361,14 @@ import Testing
                     let before = s
                     let effects = ServiceLifecycle.reduce(&s, event)
                     let label = "\(kind) \(phase) stale=\(stale)"
-                    #expect(ServiceLifecycle.isCurrent(event, in: before) == !stale, "\(label)")
+                    if kind == .apiStartRequested {
+                        let eligible = ServiceLifecycle.acceptsStart(before, appAvailable: true)
+                        #expect(ServiceLifecycle.isCurrent(event, in: before) == (phase == .installed && eligible))
+                    } else if kind == .apiStopRequested {
+                        #expect(!ServiceLifecycle.isCurrent(event, in: before))
+                    } else {
+                        #expect(ServiceLifecycle.isCurrent(event, in: before) == !stale, "\(label)")
+                    }
                     if stale {
                         #expect(s == before, "a stale result changed the state: \(label)")
                         #expect(effects == (kind == .nativeBound ? [.discardNative(Self.stale)] : []), "\(label)")
@@ -1495,7 +1504,7 @@ import Testing
     /// of External, or on Start, Install, Stop, Delete and quit; no other event touches it.
     @Test func theExternalEpochSurvivesEveryNonTransitionEvent() {
         let advancing: Set<LifecycleEvent.Kind> = [
-            .startRequested, .installRequested, .stopRequested, .shutdownRequested, .shutdownServers, .removeRequested,
+            .startRequested, .apiStartRequested, .installRequested, .stopRequested, .apiStopRequested, .shutdownRequested, .shutdownServers, .removeRequested,
         ]
         for kind in LifecycleEvent.Kind.allCases {
             for phase in Self.phases where (kind != .portOwnerFound && kind != .startProbeResult) || phase == .starting {

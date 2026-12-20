@@ -246,6 +246,7 @@ public enum LifecycleEvent: Equatable, Sendable {
     public enum Kind: CaseIterable, Sendable {
         case refreshRequested, environmentRead, refreshed, environmentChanged, installRequested, cancelInstallRequested
         case installStage, installEnded, appleSpeechInstallEnded, startRequested, portOwnerFound, launched, launchFailed
+        case apiStartRequested, apiStopRequested
         case nativeLaunched, nativeBound, nativeFailed, ready, supervisedError, readyTimedOut, exited, stopRequested
         case shutdownRequested, shutdownServers, removeRequested, removalResumed, removalFailed, removalFinished
         case dismissFailure, externalFound, externalLost, startProbeResult, tryItRequested
@@ -270,7 +271,8 @@ public enum LifecycleEvent: Equatable, Sendable {
         case .installStage: .installStage
         case .installEnded: .installEnded
         case .appleSpeechInstallEnded: .appleSpeechInstallEnded
-        case .startRequested, .apiStartRequested: .startRequested
+        case .startRequested: .startRequested
+        case .apiStartRequested: .apiStartRequested
         case .portOwnerFound: .portOwnerFound
         case .launched: .launched
         case .launchFailed: .launchFailed
@@ -281,7 +283,8 @@ public enum LifecycleEvent: Equatable, Sendable {
         case .supervisedError: .supervisedError
         case .readyTimedOut: .readyTimedOut
         case .exited: .exited
-        case .stopRequested, .apiStopRequested: .stopRequested
+        case .stopRequested: .stopRequested
+        case .apiStopRequested: .apiStopRequested
         case .shutdownRequested: .shutdownRequested
         case .shutdownServers: .shutdownServers
         case .removeRequested: .removeRequested
@@ -308,8 +311,8 @@ extension LifecycleEvent.Kind {
         // (`keepsEpochWhenItOnlyCounts`, the one exception to this table).
         case .cancelInstallRequested, .environmentRead, .supervisedError, .tryItRequested: true
         case .refreshRequested, .refreshed, .environmentChanged, .installRequested, .installStage, .installEnded,
-            .appleSpeechInstallEnded, .startRequested, .portOwnerFound, .launched, .launchFailed, .nativeLaunched,
-            .nativeBound, .nativeFailed, .ready, .readyTimedOut, .exited, .stopRequested, .shutdownRequested,
+            .appleSpeechInstallEnded, .startRequested, .apiStartRequested, .portOwnerFound, .launched, .launchFailed, .nativeLaunched,
+            .nativeBound, .nativeFailed, .ready, .readyTimedOut, .exited, .stopRequested, .apiStopRequested, .shutdownRequested,
             .shutdownServers, .removeRequested, .removalResumed, .removalFailed, .removalFinished, .dismissFailure,
             .externalFound, .externalLost, .startProbeResult:
             false
@@ -323,9 +326,9 @@ extension LifecycleEvent.Kind {
         switch self {
         case .externalLost: true
         case .refreshRequested, .environmentRead, .refreshed, .environmentChanged, .installRequested,
-            .cancelInstallRequested, .installStage, .installEnded, .appleSpeechInstallEnded, .startRequested,
+            .cancelInstallRequested, .installStage, .installEnded, .appleSpeechInstallEnded, .startRequested, .apiStartRequested,
             .portOwnerFound, .launched, .launchFailed, .nativeLaunched, .nativeBound, .nativeFailed, .ready,
-            .supervisedError, .readyTimedOut, .exited, .stopRequested, .shutdownRequested, .shutdownServers,
+            .supervisedError, .readyTimedOut, .exited, .stopRequested, .apiStopRequested, .shutdownRequested, .shutdownServers,
             .removeRequested, .removalResumed, .removalFailed, .removalFinished, .dismissFailure, .externalFound,
             .startProbeResult, .tryItRequested:
             false
@@ -338,7 +341,7 @@ extension LifecycleEvent.Kind {
     /// than any discovery probe that began before them, so such a probe must not land after.
     public var changesExternalEpoch: Bool {
         switch self {
-        case .startRequested, .installRequested, .stopRequested, .shutdownRequested, .shutdownServers,
+        case .startRequested, .apiStartRequested, .installRequested, .stopRequested, .apiStopRequested, .shutdownRequested, .shutdownServers,
             .removeRequested:
             true
         case .refreshRequested, .environmentRead, .refreshed, .environmentChanged, .cancelInstallRequested,
@@ -359,8 +362,8 @@ extension LifecycleEvent.Kind {
         case .removalResumed, .removalFailed, .removalFinished: .removal
         case .ready, .supervisedError, .readyTimedOut, .exited: .server
         case .nativeBound, .nativeFailed: .native
-        case .refreshRequested, .environmentChanged, .installRequested, .cancelInstallRequested, .startRequested,
-            .launched, .launchFailed, .nativeLaunched, .stopRequested, .shutdownRequested, .shutdownServers,
+        case .refreshRequested, .environmentChanged, .installRequested, .cancelInstallRequested, .startRequested, .apiStartRequested,
+            .launched, .launchFailed, .nativeLaunched, .stopRequested, .apiStopRequested, .shutdownRequested, .shutdownServers,
             .removeRequested, .dismissFailure, .tryItRequested:
             .none
         }

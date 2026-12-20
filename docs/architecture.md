@@ -304,7 +304,9 @@ Again twice, Reset twice, quit during a Reset or a bootstrap).
 **Wanted flag.** The app persists the set of services it should run (`restore.wanted`
 in `UserDefaults`, `WantedServiceStore`). `WantedTransition.rule` gives every event kind two
 effects in one exhaustive switch, one before quit began and one after, and `next` takes
-`quitting` with no default, so a new kind or caller must choose. Before quit: a change into
+`quitting` and the pre-event API launch origin with no defaults, so a new kind or caller
+must choose. API Start and Stop intents and the ready, launch-failure, and exit events
+of an API-origin launch preserve membership in either mode. For ordinary events before quit: a change into
 `failed` (from a phase that was not already `failed`) clears the flag; otherwise
 `stopRequested` and `removeRequested` clear it, a service newly running (`ready` or
 `nativeBound` while the phase was not already `running`) sets it, anything else keeps it.

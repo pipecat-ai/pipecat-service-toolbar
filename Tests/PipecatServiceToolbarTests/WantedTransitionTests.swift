@@ -15,6 +15,7 @@ import Testing
         switch kind {
         case .stopRequested, .removeRequested: (.clear, .clear)
         case .ready, .nativeBound: (.setWhenNewlyRunning, .keep)
+        case .apiStartRequested, .apiStopRequested: (.preserve, .preserve)
         case .refreshRequested, .environmentRead, .refreshed, .environmentChanged, .installRequested,
             .cancelInstallRequested, .installStage, .installEnded, .appleSpeechInstallEnded, .startRequested,
             .portOwnerFound, .launched, .launchFailed, .nativeLaunched, .nativeFailed, .supervisedError,
@@ -24,32 +25,51 @@ import Testing
         }
     }
 
+    @Test func APIIntentsHaveIndependentMembershipRules() {
+        for event in [LifecycleEvent.apiStartRequested, .apiStopRequested(ServerID(1))] {
+            for before in ServiceLifecycleTests.phases {
+                for after in ServiceLifecycleTests.phases {
+                    for wanted in [false, true] {
+                        for quitting in [false, true] {
+                            #expect(WantedTransition.next(wanted: wanted, kind: event.kind, before: before, after: after, quitting: quitting, apiStarted: false) == wanted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     static let failed = ServicePhase.failed(ServiceLifecycleTests.failure)
 
     @Test func everyKindHasARowAgainstEveryPhaseChange() {
-        #expect(LifecycleEvent.Kind.allCases.count == 32)
+        #expect(LifecycleEvent.Kind.allCases.count == 34)
         for kind in LifecycleEvent.Kind.allCases {
             for before in ServiceLifecycleTests.phases {
                 for after in ServiceLifecycleTests.phases {
                     for wanted in [true, false] {
                         for quitting in [false, true] {
-                            let label = "\(kind) \(before) -> \(after) wanted=\(wanted) quitting=\(quitting)"
-                            let got = WantedTransition.next(
-                                wanted: wanted, kind: kind, before: before, after: after, quitting: quitting)
-                            let entersFailed = !Self.isFailed(before) && Self.isFailed(after)
-                            let entersRunning = before != .running && after == .running
-                            let want: Bool
-                            if !quitting, entersFailed {
-                                want = false  // before quit, any route into .failed clears
-                            } else {
-                                // After quit began the failure rule is off and only Stop or Delete clears.
-                                switch quitting ? Self.expected(kind).quitting : Self.expected(kind).normal {
-                                case .clear: want = false
-                                case .setWhenNewlyRunning: want = entersRunning ? true : wanted
-                                case .keep: want = wanted
+                            for apiStarted in [false, true] {
+                                let label = "\(kind) \(before) -> \(after) wanted=\(wanted) quitting=\(quitting) apiStarted=\(apiStarted)"
+                                let got = WantedTransition.next(
+                                    wanted: wanted, kind: kind, before: before, after: after, quitting: quitting, apiStarted: apiStarted)
+                                let entersFailed = !Self.isFailed(before) && Self.isFailed(after)
+                                let entersRunning = before != .running && after == .running
+                                let want: Bool
+                                if [.apiStartRequested, .apiStopRequested].contains(kind) ||
+                                    (apiStarted && [.ready, .launchFailed, .exited].contains(kind)) {
+                                    want = wanted
+                                } else if !quitting, entersFailed {
+                                    want = false  // before quit, any route into .failed clears
+                                } else {
+                                    // After quit began the failure rule is off and only Stop or Delete clears.
+                                    switch quitting ? Self.expected(kind).quitting : Self.expected(kind).normal {
+                                    case .clear: want = false
+                                    case .setWhenNewlyRunning: want = entersRunning ? true : wanted
+                                    case .keep, .preserve: want = wanted
+                                    }
                                 }
+                                #expect(got == want, "\(label)")
                             }
-                            #expect(got == want, "\(label)")
                         }
                     }
                 }
@@ -61,7 +81,7 @@ import Testing
     @Test func everyKindChoosesItsEffectBeforeAndAfterQuit() {
         for kind in LifecycleEvent.Kind.allCases {
             let want = Self.expected(kind)
-            #expect(WantedTransition.rule(kind) == .init(normal: want.normal, quitting: want.quitting), "\(kind)")
+            #expect(WantedTransition.rule(kind, apiStarted: false) == .init(normal: want.normal, quitting: want.quitting), "\(kind)")
         }
     }
 
@@ -72,16 +92,16 @@ import Testing
 
     @Test func aPhaseThatWasAlreadyFailedDoesNotClearByItself() {
         // Precedence (1) is the change into .failed; a failed-to-failed event falls to the kind rules.
-        #expect(WantedTransition.next(wanted: true, kind: .dismissFailure, before: Self.failed, after: Self.failed, quitting: false))
-        #expect(!WantedTransition.next(wanted: true, kind: .stopRequested, before: Self.failed, after: Self.failed, quitting: false))
+        #expect(WantedTransition.next(wanted: true, kind: .dismissFailure, before: Self.failed, after: Self.failed, quitting: false, apiStarted: false))
+        #expect(!WantedTransition.next(wanted: true, kind: .stopRequested, before: Self.failed, after: Self.failed, quitting: false, apiStarted: false))
     }
 
     @Test func readyOrNativeBoundSetsOnlyOnANewRunningPhase() {
         for kind in [LifecycleEvent.Kind.ready, .nativeBound] {
-            #expect(WantedTransition.next(wanted: false, kind: kind, before: .starting, after: .running, quitting: false), "\(kind)")
-            #expect(!WantedTransition.next(wanted: false, kind: kind, before: .running, after: .running, quitting: false), "\(kind) stale")
-            #expect(!WantedTransition.next(wanted: false, kind: kind, before: .stopping, after: .stopping, quitting: false), "\(kind) stale")
-            #expect(!WantedTransition.next(wanted: false, kind: kind, before: .starting, after: .running, quitting: true), "\(kind) during quit")
+            #expect(WantedTransition.next(wanted: false, kind: kind, before: .starting, after: .running, quitting: false, apiStarted: false), "\(kind)")
+            #expect(!WantedTransition.next(wanted: false, kind: kind, before: .running, after: .running, quitting: false, apiStarted: false), "\(kind) stale")
+            #expect(!WantedTransition.next(wanted: false, kind: kind, before: .stopping, after: .stopping, quitting: false, apiStarted: false), "\(kind) stale")
+            #expect(!WantedTransition.next(wanted: false, kind: kind, before: .starting, after: .running, quitting: true, apiStarted: false), "\(kind) during quit")
         }
     }
 
@@ -92,9 +112,10 @@ import Testing
     static func step(
         _ s: inout LifecycleState, _ wanted: inout Bool, _ event: LifecycleEvent, quitting: Bool
     ) -> [LifecycleEffect] {
+        let apiStarted = s.apiStarted
         let before = s.phase
         let effects = ServiceLifecycle.reduce(&s, event)
-        wanted = WantedTransition.next(wanted: wanted, kind: event.kind, before: before, after: s.phase, quitting: quitting)
+        wanted = WantedTransition.next(wanted: wanted, kind: event.kind, before: before, after: s.phase, quitting: quitting, apiStarted: apiStarted)
         return effects
     }
 

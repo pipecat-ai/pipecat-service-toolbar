@@ -195,17 +195,10 @@ public final class ServiceDriver {
         let apiStarted = state.apiStarted
         let before = state.phase
         let effects = ServiceLifecycle.reduce(&state, event)
-        if case .apiStopRequested = event { return effects }
-        if apiStarted {
-            switch event {
-            case .ready, .launchFailed, .exited: return effects
-            default: break
-            }
-        }
         let store = dependencies.wanted
         let was = store.contains(service)
         let now = WantedTransition.next(
-            wanted: was, kind: event.kind, before: before, after: state.phase, quitting: quitting)
+            wanted: was, kind: event.kind, before: before, after: state.phase, quitting: quitting, apiStarted: apiStarted)
         if now != was { store.setWanted(now, for: service) }
         return effects
     }
