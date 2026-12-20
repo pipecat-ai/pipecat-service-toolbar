@@ -182,6 +182,7 @@ public enum ModelAPI {
             guard currentOwner == owner,
                 current.phase == .stopping || readyListener(current) == listener
             else { return .error(409, "ownership_changed") }
+            if current.phase == .stopping { return intentResponse(.accepted) }
             guard instant() - pending.started <= .seconds(5) else { return .error(503, "usage_unknown") }
             switch count {
             case .unknown: return .error(503, "usage_unknown")

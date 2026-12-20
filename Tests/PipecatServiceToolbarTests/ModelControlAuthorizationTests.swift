@@ -362,6 +362,26 @@ struct ModelControlAuthorizationTests {
         }
     }
 
+    @Test(arguments: [ClientCount.known(0), .known(1), .unknown], [false, true])
+    func toolbarStoppingDuringProbeAcknowledgesWithoutDispatch(count: ClientCount, expired: Bool) async throws {
+        let world = World()
+        defer { world.cleanup() }
+        await world.driver.refresh()
+        world.credentials.enabled = true
+        let client = world.credentials.issue(name: "test")
+        #expect(await world.driver.requestAPIStart() == .accepted)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        await ServiceDriverTests().until { world.driver.state.phase == .running }
+        world.count = count
+        world.duringProbe = {
+            world.replacement = world.driver.state
+            world.replacement?.phase = .stopping
+            if expired { world.now += .seconds(6) }
+        }
+        #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + client.token).status == 202)
+        #expect(world.stops == 0)
+    }
+
     enum Change: CaseIterable { case busy, unknown, expired, replacement, revoked, disabled, resetting, shutdown, generation }
     @Test(arguments: Change.allCases)
     func deniedStopPreservesOwner(change: Change) async throws {
