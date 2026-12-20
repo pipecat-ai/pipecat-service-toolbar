@@ -291,11 +291,8 @@ public enum ModelAPI {
             guard generation() == appEpoch else { return .error(503, "generation_changed") }
             guard let current = state(service) else { return .error(409, "ownership_changed") }
             let currentOwner = current.server ?? current.native
-            if let result = pending.dispatched,
-                currentOwner == owner || (currentOwner == nil && current.completedStop == owner) {
-                return intentResponse(result)
-            }
             if currentOwner == nil, current.completedStop == owner { return intentResponse(.completed) }
+            if let result = pending.dispatched, currentOwner == owner { return intentResponse(result) }
             guard currentOwner == owner,
                 current.phase == .stopping || readyListener(current) == listener
             else { return .error(409, "ownership_changed") }

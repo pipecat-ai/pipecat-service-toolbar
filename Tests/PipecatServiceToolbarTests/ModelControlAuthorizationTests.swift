@@ -360,6 +360,65 @@ struct ModelControlAuthorizationTests {
         #expect(world.credentials.checkingStops.isEmpty)
     }
 
+    enum JoinedStopCompletion: CaseIterable { case stopping, completed, replacement }
+    @Test(arguments: JoinedStopCompletion.allCases)
+    func joinedSubprocessStopsReflectCurrentCompletion(change: JoinedStopCompletion) async throws {
+        let world = World()
+        defer { world.cleanup() }
+        world.credentials.enabled = true
+        let first = world.credentials.issue(name: "first")
+        let second = world.credentials.issue(name: "second")
+        let owner = ServerID(1)
+        var state = ServiceLifecycleTests.state(.running, server: owner)
+        state.running = .init(pid: 4242, port: state.port, rate: 24000, model: nil, since: Date())
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        var stops = 0
+        var probes = 0
+        func request(_ token: String) async -> Int {
+            await ModelAPI.control(target: "/v1/models/tone/stop",
+                authorization: "Bearer " + token, credentials: world.credentials,
+                phase: { .ready }, generation: { 1 }, state: { _ in
+                    if stops == 1 {
+                        switch change {
+                        case .stopping: break
+                        case .completed:
+                            state.phase = .installed
+                            state.completedStop = owner
+                            state.server = nil
+                            state.running = nil
+                        case .replacement:
+                            state.phase = .running
+                            state.server = ServerID(2)
+                        }
+                    }
+                    return state
+                }, hasPendingStart: { _ in false }, probe: { _ in
+                    probes += 1
+                    for await _ in gate.stream {}
+                    return .known(0)
+                }, start: { _, _ in .conflict }, stop: { _, _ in
+                    stops += 1
+                    state.phase = .stopping
+                    return .accepted
+                }).status
+        }
+        let a = Task { await request(first.token) }
+        let b = Task { await request(second.token) }
+        await ServiceDriverTests().until { world.credentials.checkingStops[.tone]?.waiters == 2 }
+        #expect(world.credentials.checkingStops[.tone]?.waiters == 2)
+        gate.continuation.finish()
+        let statuses = await [a.value, b.value].sorted()
+        let expected = switch change {
+        case .stopping: [202, 202]
+        case .completed: [200, 202]
+        case .replacement: [202, 409]
+        }
+        #expect(statuses == expected)
+        #expect(stops == 1 && probes == 1)
+        #expect(world.credentials.checkingStops.isEmpty)
+    }
+
     @Test(arguments: [ClientCount.known(0), .known(1), .unknown])
     func revokedWaiterCannotReleaseAnotherWaitersReservation(laterCount: ClientCount) async throws {
         let world = World()
