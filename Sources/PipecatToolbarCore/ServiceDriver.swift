@@ -122,6 +122,20 @@ public final class ServiceDriver {
     @ObservationIgnored private var installTask: Task<Void, Never>?
     @ObservationIgnored private var cancelledInstall: Task<Void, Never>?
     @ObservationIgnored private var qualifiedLaunch: Subprocess.Spec?
+    @MainActor private final class PendingAPIStart {
+        let initial: LifecycleState
+        let qualification: Task<Subprocess.Spec?, Never>
+        var waiters = 0
+        var result: APIIntentResult?
+        var owner: ServerID?
+
+        init(initial: LifecycleState, qualification: Task<Subprocess.Spec?, Never>) {
+            self.initial = initial
+            self.qualification = qualification
+        }
+    }
+
+    @ObservationIgnored private var pendingAPIStart: PendingAPIStart?
     @ObservationIgnored private var server: (any ServerProcess)?
     @ObservationIgnored private var nativeServer: (any NativeSpeechServer)?
     @ObservationIgnored private var logSink: LogSink?
@@ -278,30 +292,66 @@ public final class ServiceDriver {
 
     public func stop() { dispatch(.stopRequested) }
 
+    private func ownedAPIStartResult() -> APIIntentResult? {
+        guard ServiceCounts.isOwned(state) else { return nil }
+        switch state.phase {
+        case .running, .starting:
+            if state.server != nil, server?.isRunning != true { return .unavailable }
+            if state.phase == .starting { return .accepted }
+            return state.running != nil ? .alreadySatisfied : .unavailable
+        default: return nil
+        }
+    }
+
     public func requestAPIStart(stillAuthorized: () -> Bool = { true }) async -> APIIntentResult {
         guard stillAuthorized(), !quitting else { return .unavailable }
+        if let result = ownedAPIStartResult() { return result }
         switch state.phase {
-        case .running where state.server != nil || state.native != nil:
-            return .alreadySatisfied
-        case .starting where ServiceCounts.isOwned(state):
-            return .accepted
         case .installed, .failed:
             guard host?.servicePaths != nil, ServiceLifecycle.isCurrent(.apiStartRequested, in: state) else { return .conflict }
-            let initial = state
-            let environment = environment
-            let service = service
-            let port = info.port
-            let spec = await Task.detached(priority: .utility) {
-                environment?.qualifiedAPIStartSpec(for: service, port: port)
-            }.value
+            let pending: PendingAPIStart
+            if let existing = pendingAPIStart {
+                guard existing.initial == state else { return .conflict }
+                pending = existing
+            } else {
+                let environment = environment
+                let service = service
+                let port = info.port
+                pending = PendingAPIStart(initial: state, qualification: Task.detached(priority: .utility) {
+                    environment?.qualifiedAPIStartSpec(for: service, port: port)
+                })
+                pendingAPIStart = pending
+            }
+            pending.waiters += 1
+            defer {
+                pending.waiters -= 1
+                if pending.waiters == 0 { pendingAPIStart = nil }
+            }
+            let spec = await pending.qualification.value
             guard stillAuthorized(), !quitting else { return .unavailable }
-            guard state == initial, host?.servicePaths != nil else { return .conflict }
-            guard let spec else { return .unqualified(service.apiStartDenialReason) }
-            guard dependencies.isPortFree(info.port) else { return .conflict }
-            qualifiedLaunch = spec
-            defer { qualifiedLaunch = nil }
-            dispatch(.apiStartRequested)
-            return state.phase == .starting ? .accepted : .unavailable
+            if let result = pending.result {
+                guard result == .accepted || result == .alreadySatisfied else { return result }
+                guard let owner = pending.owner, (state.server ?? state.native) == owner else { return .conflict }
+                return ownedAPIStartResult() ?? .conflict
+            }
+            guard state == pending.initial, host?.servicePaths != nil else { return .conflict }
+            let result: APIIntentResult
+            if let spec {
+                if dependencies.isPortFree(info.port) {
+                    qualifiedLaunch = spec
+                    defer { qualifiedLaunch = nil }
+                    dispatch(.apiStartRequested)
+                    pending.owner = state.server ?? state.native
+                    result = ownedAPIStartResult() ?? .unavailable
+                } else {
+                    result = .conflict
+                }
+            } else {
+                result = .unqualified(service.apiStartDenialReason)
+            }
+            // A denied caller cannot resolve the shared intent for another caller.
+            pending.result = result
+            return result
         case .notInstalled, .needsModel:
             return .unqualified(service.apiStartDenialReason)
         case .checking, .unavailable:
@@ -315,6 +365,7 @@ public final class ServiceDriver {
     /// when its replacement reused both the port and the OS process ID.
     public func requestAPIStop(expected: ServerID?) -> APIIntentResult {
         guard !quitting else { return .unavailable }
+        guard pendingAPIStart == nil else { return .conflict }
         guard (state.server ?? state.native) == expected else { return .conflict }
         guard let expected else {
             switch state.phase {

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import PipecatToolbarCore
@@ -57,8 +58,8 @@ struct ModelControlAuthorizationTests {
         var starts = 0
         var stops = 0
 
-        init(qualification: @escaping @Sendable () -> Void = {}) {
-            host = ServiceDriverTests.FakeHost(environment: OfflineStartTests.CacheFixture(cached: true, qualified: true, qualificationHook: qualification))
+        init(qualified: Bool = true, qualification: @escaping @Sendable () -> Void = {}) {
+            host = ServiceDriverTests.FakeHost(environment: OfflineStartTests.CacheFixture(cached: true, qualified: qualified, qualificationHook: qualification))
             defaults = UserDefaults(suiteName: suite)!
             credentials = ModelControlAuthorization(defaults: defaults)
             driver = ServiceDriverTests().recordingDriver(lastUsed, host: host, service: .tone, process: process) {
@@ -288,6 +289,77 @@ struct ModelControlAuthorizationTests {
         }
         #expect(await request.value.status == expected)
         if change != .none && change != .lifecycle { #expect(world.driver.state.server == nil) }
+    }
+
+    enum JoinedStartChange: CaseIterable { case none, revokeFirst, revokeSecond, revokeBoth, disable, generation, phase, lifecycle, portBusy, unqualified }
+
+    @Test(arguments: JoinedStartChange.allCases)
+    func concurrentStartsShareQualificationAndReserveStop(change: JoinedStartChange) async throws {
+        let started = AsyncStream<Void>.makeStream()
+        let checks = Mutex(0)
+        let resume = DispatchSemaphore(value: 0)
+        let portChecks = Mutex(0)
+        let world = World(qualified: change != .unqualified) {
+            checks.withLock { $0 += 1 }
+            started.continuation.yield()
+            _ = resume.wait(timeout: .now() + 5)
+        }
+        defer { world.cleanup() }
+        await world.driver.refresh()
+        world.credentials.enabled = true
+        let first = world.credentials.issue(name: "first")
+        let second = world.credentials.issue(name: "second")
+        let firstHeader = "Bearer " + first.token
+        let secondHeader = "Bearer " + second.token
+        let a = Task { await world.respond("POST", "/v1/models/tone/start", firstHeader) }
+        var iterator = started.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        let b = Task { await world.respond("POST", "/v1/models/tone/start", secondHeader) }
+        await ServiceDriverTests().until { world.starts == 2 }
+        #expect(world.starts == 2)
+        #expect(await world.respond("POST", "/v1/models/tone/stop", secondHeader).status == 409)
+        switch change {
+        case .none: break
+        case .revokeFirst: world.credentials.revoke(first.id)
+        case .revokeSecond: world.credentials.revoke(second.id)
+        case .revokeBoth:
+            world.credentials.revoke(first.id)
+            world.credentials.revoke(second.id)
+        case .disable: world.credentials.enabled = false
+        case .generation: world.generation += 1
+        case .phase: world.phase = .resetting
+        case .lifecycle: await world.driver.refresh()
+        case .portBusy:
+            world.driver.dependencies.isPortFree = { _ in
+                // A second attempt would see the port free. The batch must share the first conflict.
+                portChecks.withLock { count in count += 1; return count > 1 }
+            }
+        case .unqualified: break
+        }
+        resume.signal()
+        resume.signal()
+        let expected: (Int, Int) = switch change {
+        case .none: (202, 202)
+        case .revokeFirst: (401, 202)
+        case .revokeSecond: (202, 401)
+        case .revokeBoth: (401, 401)
+        case .disable: (403, 403)
+        case .generation, .phase: (503, 503)
+        case .lifecycle, .portBusy, .unqualified: (409, 409)
+        }
+        #expect(await a.value.status == expected.0)
+        #expect(await b.value.status == expected.1)
+        #expect(checks.withLock { $0 } == 1)
+        if change == .portBusy { #expect(portChecks.withLock { $0 } == 1) }
+        let launched = expected.0 == 202 || expected.1 == 202
+        #expect((world.driver.state.server != nil) == launched)
+        // A denied batch must release the reservation.
+        if !launched {
+            world.phase = .ready
+            world.credentials.enabled = true
+            let third = world.credentials.issue(name: "retry")
+            #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + third.token).status == 200)
+        }
     }
 
     enum Change: CaseIterable { case busy, unknown, expired, replacement, revoked, disabled, resetting, shutdown, generation }

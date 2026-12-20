@@ -11,8 +11,9 @@ import Testing
         var qualified = false
         var qualificationHook: @Sendable () -> Void = {}
         func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? {
-            guard qualified && service == .tone else { return nil }
+            guard service == .tone else { return nil }
             qualificationHook()
+            guard qualified else { return nil }
             return .init(executable: URL(filePath: "/fake/qualified-tone"), arguments: [], environment: [:])
         }
         func environmentStatus(_ backend: Service) -> EnvironmentStatus {

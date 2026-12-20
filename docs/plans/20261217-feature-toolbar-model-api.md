@@ -168,3 +168,11 @@ Keep the opt-in setting and client verifiers in toolbar preferences and retain e
 A future version could store both the opt-in setting and client approvals in a Keychain item
 restricted to the toolbar. Before adopting that design, decide how existing clients renew
 approval and how development, tester, and release builds retain access across upgrades.
+
+## Start intent review follow-up (2026-12-19)
+
+Reserve a start in the service driver from the beginning of offline qualification until
+all callers have received a result. Concurrent callers share the qualification and its
+dispatch outcome, subject to each caller's authorization and the current app generation.
+A stop during the reservation returns a transition conflict. Both discovery and the
+idempotent start response check subprocess liveness during exit-event drain.

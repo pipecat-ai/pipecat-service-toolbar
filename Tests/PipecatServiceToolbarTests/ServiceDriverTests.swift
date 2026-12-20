@@ -1600,6 +1600,7 @@ extension ServiceDriverTests {
         #expect(await driver.requestAPIStart() == .accepted)
         #expect(driver.requestAPIStop(expected: owner) == .conflict)
         process.exit(1)
+        #expect(await driver.requestAPIStart() == .unavailable)
         await until { driver.state.server == nil }
         #expect(driver.requestAPIStop(expected: nil) == .alreadySatisfied)
         #expect(driver.requestAPIStop(expected: owner) == .conflict)
@@ -1614,6 +1615,7 @@ extension ServiceDriverTests {
         process.exit(1)
         #expect(driver.state.phase == .running)
         #expect(ModelAPI.readyListener(driver.observationState) == nil)
+        #expect(await driver.requestAPIStart() == .unavailable)
         await until { driver.state.server == nil }
         #expect(ModelAPI.readyListener(driver.observationState) == nil)
     }
