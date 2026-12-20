@@ -93,10 +93,19 @@ clients are authorized. Each start or stop request still requires a valid token.
 
 Discovery reports `apiStartAvailable` and a nullable `apiStartDenialReason`
 for each installation. Currently only a Tone installation matching the pinned
-offline qualification can launch through the API. Starts never install
-packages or download weights. Control leaves the user's restore selections
+offline qualification can launch through the API. The toolbar writes the
+qualification receipt when it builds a fresh Tone environment from the
+qualified bundled wheel and constraints with Python 3.12.14. Existing Tone
+environments can lack this receipt even when their packages are current.
+If the receipt is missing, use **Delete Model…** and **Get** in the toolbar
+to rebuild the Tone environment with the qualified bundle. API starts never
+install packages or download weights. Control leaves the user's restore selections
 and last-used choices intact. Qualification runs off the main actor. Start
 rechecks the client authorization, app generation, and service state before launch.
+Concurrent starts share the qualification check. Each client is authorized
+again before any launch. A stop during the pending start returns 409.
+If a process has already exited while its supervised events are draining,
+start returns a retryable HTTP 503.
 Discovery returns HTTP 503 with `generation_changed` if installation candidates
 change during qualification. Retry to read the latest inventory.
 

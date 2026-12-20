@@ -11,13 +11,17 @@ uv sync --locked
 uv run ruff format .
 uv run ruff check .
 uv run pytest
-swift test
+uv run python scripts/prepare_tools.py --output .build/app-staging/wheels
+REQUIRE_TONE_QUALIFICATION_TEST=1 swift test
 just app-build
 ```
 
 The Python environment is lean: it installs the pinned TTS package for compatibility
 and live tone tests, without model extras. Python tests live in `python_tests/`;
 Swift tests live in `Tests/` so both work on case-insensitive filesystems.
+Stage the pinned wheel and constraints before the Swift suite so the offline
+Tone qualification test checks the same artifacts as macOS CI. The environment
+variable makes missing artifacts a test failure.
 `just app-build` creates the bundle without installing or launching it.
 
 For an installed copy, `just app-install` builds, installs into `~/Applications`
