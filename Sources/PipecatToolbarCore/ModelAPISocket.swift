@@ -220,7 +220,9 @@ public final class ModelAPISocket: Sendable {
             guard let colon = line.firstIndex(of: ":"), colon != line.startIndex,
                 line[..<colon].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "!#$%&'*+-.^_`|~".contains($0)) })
             else { return nil }
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+            let rawValue = line[line.index(after: colon)...]
+            guard rawValue.utf8.allSatisfy({ $0 == 9 || ($0 >= 32 && $0 != 127) }) else { return nil }
+            let value = rawValue.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
             switch line[..<colon].lowercased() {
             case "host":
                 guard !sawHost, !value.isEmpty,

@@ -95,6 +95,18 @@ struct ModelAPISocketTests {
         }
     }
 
+    @Test func fieldValueOctetContract() {
+        for name in ["Host", "Authorization", "Content-Length", "Transfer-Encoding", "X-Ignored"] {
+            for octet in Array(0...31) + [127] {
+                let character = String(UnicodeScalar(octet)!)
+                let value = name == "Host" ? "localhost" : name == "Content-Length" ? "0" : "Bearer token"
+                let prefix = name == "Host" ? "" : "\r\nHost: localhost"
+                let header = "POST /v1/models/tone/start HTTP/1.1" + prefix + "\r\n" + name + ": " + value + character
+                #expect((ModelAPISocket.parseHeader(header) != nil) == (octet == 9 && name != "Transfer-Encoding"))
+            }
+        }
+    }
+
     @Test func extendedDirectoryACLIsRefused() throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
