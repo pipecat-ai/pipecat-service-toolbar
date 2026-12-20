@@ -138,6 +138,7 @@ public final class ServiceDriver {
     }
 
     @ObservationIgnored private var pendingAPIStart: PendingAPIStart?
+    package var hasPendingAPIStart: Bool { pendingAPIStart != nil }
     @ObservationIgnored private var server: (any ServerProcess)?
     @ObservationIgnored private var nativeServer: (any NativeSpeechServer)?
     @ObservationIgnored private var logSink: LogSink?
@@ -391,7 +392,7 @@ public final class ServiceDriver {
     /// when its replacement reused both the port and the OS process ID.
     public func requestAPIStop(expected: ServerID?) -> APIIntentResult {
         guard !quitting else { return .unavailable }
-        guard pendingAPIStart == nil else { return .conflict }
+        guard !hasPendingAPIStart else { return .conflict }
         guard (state.server ?? state.native) == expected else { return .conflict }
         guard let expected else {
             switch state.phase {

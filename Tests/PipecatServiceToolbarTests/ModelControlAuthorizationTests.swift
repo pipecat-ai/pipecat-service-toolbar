@@ -73,30 +73,111 @@ struct ModelControlAuthorizationTests {
         }
 
         func respond(_ method: String, _ target: String, _ header: String?) async -> ModelAPIResponse {
-            if method != "POST" {
-                return ModelAPI.respond(method: method, target: target, phase: phase, states: [.tone: driver.state],
+            switch ModelAPI.requestRoute(method: method, target: target, phase: phase) {
+            case .rejected(let response): return response
+            case .discovery(let route):
+                return ModelAPI.respond(route: route, phase: phase, states: [.tone: replacement ?? driver.state],
                     usage: .init(generation: generation, observedAt: nil, counts: [:], owners: [:]), qualifiedStarts: [.tone])
+            case .control(let route):
+                return await ModelAPI.control(route: route, authorization: header, credentials: credentials,
+                    phase: { self.phase }, generation: { self.generation },
+                    state: { service in
+                        self.stateReads += 1
+                        return service == .tone ? self.replacement ?? self.driver.observationState : nil
+                    },
+                    hasPendingStart: { _ in self.driver.hasPendingAPIStart },
+                    instant: { self.now }, probe: { running in
+                        #expect(running.pid == (self.replacement ?? self.driver.state).running?.pid)
+                        self.probes += 1
+                        await Task.yield()
+                        await self.duringProbe()
+                        return self.count
+                    }, start: { _, stillAuthorized in
+                        self.starts += 1
+                        return await self.driver.requestAPIStart(stillAuthorized: stillAuthorized)
+                    }, stop: { _, owner in
+                        self.stops += 1
+                        return self.driver.requestAPIStop(expected: owner)
+                    })
             }
-            return await ModelAPI.control(target: target, authorization: header, credentials: credentials,
-                phase: { self.phase }, generation: { self.generation },
-                state: { service in
-                    self.stateReads += 1
-                    return service == .tone ? self.replacement ?? self.driver.observationState : nil
-                },
-                instant: { self.now }, probe: { running in
-                    #expect(running.pid == self.driver.state.running?.pid)
-                    self.probes += 1
-                    await Task.yield()
-                    await self.duringProbe()
-                    return self.count
-                }, start: { _, stillAuthorized in
-                    self.starts += 1
-                    return await self.driver.requestAPIStart(stillAuthorized: stillAuthorized)
-                }, stop: { _, owner in
-                    self.stops += 1
-                    return self.driver.requestAPIStop(expected: owner)
-                })
         }
+    }
+
+    @Test func routeAdmissionStateSpace() async throws {
+        let world = World()
+        defer { world.cleanup() }
+        await world.driver.refresh()
+        let files = try DiscoveryFixture()
+        defer { try? files.remove() }
+        let socket = try ModelAPISocket(path: files.socket) { method, target, header in
+            await world.respond(method, target, header)
+        }
+        defer { socket.stop() }
+        let token = world.credentials.issue(name: "fixture").token
+        for phase in [AppPhase.ready, .idle, .bootstrapping, .failed("fixture"), .resetting, .shuttingDown] {
+            world.phase = phase
+            for enabled in [false, true] {
+                world.credentials.enabled = enabled
+                let phaseReady = phase == .ready ? "True" : "False"
+                let controlEnabled = enabled ? "True" : "False"
+                try await Task.detached { try files.python("""
+                    def wire(route, method, headers):
+                        client = Client("localhost")
+                        try:
+                            client.request(method, route, headers=headers)
+                            response = client.getresponse()
+                            json.load(response)
+                            return response.status, response.getheader("Allow"), response.getheader("WWW-Authenticate")
+                        finally:
+                            client.close()
+                    cases = [
+                        ("/v1/models", "GET", 200), ("/v1/models?kind=invalid", "GET", 400),
+                        ("/v1/models/tone", "GET", 200), ("/v1/models/tone/config", "GET", 200),
+                        ("/v1/models/tone?kind=tts", "GET", 400),
+                        ("/v1/models/tone/start", "POST", None), ("/v1/models/tone/stop", "POST", None),
+                        ("/v1/models/unknown", None, 404), ("/v1/models/%74one", None, 404),
+                        ("/v1/models/tone/%63onfig", None, 404), ("/v1/models/tone/start?x=1", None, 400),
+                        ("/v1/models/tone/stop#frag", None, 400), ("http://localhost/v1/models", None, 400),
+                        ("/v1/models/", None, 404), ("/v1/models/tone/config/extra", None, 404),
+                    ]
+                    for route, allowed, get_status in cases:
+                        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"]:
+                            for auth, headers in [(False, {}), (False, {"Authorization": "Bearer invalid"}),
+                                                  (True, {"Authorization": "Bearer \(token)"})]:
+                                if allowed == "POST" and method == "POST" and auth and \(controlEnabled) and \(phaseReady):
+                                    continue # Valid lifecycle dispatch has its own integration matrix.
+                                if allowed is not None and method != allowed:
+                                    expected = (405, allowed, None)
+                                elif method == "GET":
+                                    expected = (get_status if \(phaseReady) else 503, None, None)
+                                elif method == "POST":
+                                    status = 403 if not \(controlEnabled) else 401 if not auth else 404 if \(phaseReady) else 503
+                                    expected = (status, None, "Bearer" if status == 401 else None)
+                                else:
+                                    expected = (405, "GET", None)
+                                assert wire(route, method, headers) == expected, (route, method, expected)
+                    """) }.value
+            }
+        }
+        world.phase = .ready
+        world.credentials.enabled = true
+        for state in [
+            LifecycleState(info: Service.tone.info),
+            ServiceLifecycleTests.state(.external(Service.tone.info.port, .init(backendName: "tone")), server: nil),
+        ] {
+            world.replacement = state
+            try await Task.detached { try files.python("""
+                valid = {"Authorization": "Bearer \(token)"}
+                for route in ["/v1/models/tone", "/v1/models/tone/config"]:
+                    assert request(route)[0] == 404
+                    assert request(route, "POST", valid)[0] == 405
+                for action in ["start", "stop"]:
+                    route = "/v1/models/tone/" + action
+                    assert request(route, "POST", valid)[0] == 404
+                    assert request(route)[0] == 405
+                """) }.value
+        }
+        #expect(world.starts == 0 && world.stops == 0 && world.probes == 0)
     }
 
     @Test func authenticatedRoutesUseDriverAndRejectOtherOperations() async throws {
@@ -142,8 +223,8 @@ struct ModelControlAuthorizationTests {
             for route in ["/v1/models", target, target + "/config"]:
                 assert wire(route, "GET")[:3] == (200, None, None)
             assert wire("/v1/unknown", "GET")[:3] == (404, None, None)
-            assert wire(target + "/start", "GET")[:3] == (404, None, None)
-            assert wire("/v1/models", "POST", valid)[:3] == (404, None, None)
+            assert wire(target + "/start", "GET")[:3] == (405, "POST", None)
+            assert wire("/v1/models", "POST", valid)[:3] == (405, "GET", None)
             assert wire("/v1/models?connected=false", "GET")[:3] == (400, None, None)
             assert wire("/v1/unknown", "POST", valid)[:3] == (404, None, None)
 
@@ -220,6 +301,38 @@ struct ModelControlAuthorizationTests {
         #expect(world.probes == 1 && world.stops == 1 && world.process.stops == 1)
     }
 
+    @Test func stopCannotWaitOutStartReservation() async throws {
+        let world = World()
+        defer { world.cleanup() }
+        world.credentials.enabled = true
+        let client = world.credentials.issue(name: "fixture")
+        var state = ServiceLifecycleTests.state(.running, server: ServerID(1))
+        state.running = .init(pid: 4242, port: state.port, rate: 24000, model: nil, since: Date())
+        let release = AsyncStream<Void>.makeStream()
+        var hasPendingStart = true
+        let joinedStart = Task {
+            for await _ in release.stream {}
+            hasPendingStart = false
+        }
+        var probes = 0
+        var stops = 0
+        let response = await ModelAPI.control(target: "/v1/models/tone/stop",
+            authorization: "Bearer " + client.token, credentials: world.credentials,
+            phase: { .ready }, generation: { 1 }, state: { _ in state },
+            hasPendingStart: { _ in hasPendingStart }, probe: { _ in
+                probes += 1
+                release.continuation.finish()
+                await joinedStart.value
+                return .known(0)
+            }, start: { _, _ in .conflict }, stop: { _, _ in
+                stops += 1
+                return hasPendingStart ? .conflict : .accepted
+            })
+        release.continuation.finish()
+        await joinedStart.value
+        #expect(response.status == 409 && probes == 0 && stops == 0)
+    }
+
     @Test func joinedNativeStopsShareDispatchAfterSynchronousOwnerRemoval() async throws {
         let world = World()
         defer { world.cleanup() }
@@ -237,7 +350,7 @@ struct ModelControlAuthorizationTests {
             await ModelAPI.control(target: "/v1/models/\(Service.appleSpeech.rawValue)/stop",
                 authorization: "Bearer " + token, credentials: world.credentials,
                 phase: { .ready }, generation: { 0 }, state: { _ in state },
-                probe: { _ in for await _ in gate.stream {}; return .known(0) },
+                hasPendingStart: { _ in false }, probe: { _ in for await _ in gate.stream {}; return .known(0) },
                 start: { _, _ in .conflict }, stop: { _, _ in
                     stops += 1
                     state.phase = .installed
@@ -359,6 +472,13 @@ struct ModelControlAuthorizationTests {
         await ServiceDriverTests().until { world.starts == 2 }
         #expect(world.starts == 2)
         #expect(await world.respond("POST", "/v1/models/tone/stop", secondHeader).status == 409)
+        #expect(world.stops == 0)
+        var ready = ServiceLifecycleTests.state(.running, server: ServerID(1))
+        ready.running = .init(pid: 4242, port: ready.port, rate: 24000, model: nil, since: Date())
+        world.replacement = ready
+        #expect(await world.respond("POST", "/v1/models/tone/stop", secondHeader).status == 409)
+        #expect(world.probes == 0 && world.stops == 0)
+        world.replacement = nil
         switch change {
         case .none: break
         case .revokeFirst: world.credentials.revoke(first.id)
@@ -456,7 +576,7 @@ struct ModelControlAuthorizationTests {
         let response = await ModelAPI.control(target: "/v1/models/\(service.rawValue)/stop",
             authorization: "Bearer " + client.token, credentials: world.credentials,
             phase: { appPhase }, generation: { appGeneration }, state: { _ in state },
-            probe: { _ in
+            hasPendingStart: { _ in false }, probe: { _ in
                 _ = ServiceLifecycle.reduce(&state, .stopRequested)
                 if service == .tone { _ = ServiceLifecycle.reduce(&state, .exited(owner, status: 0, logTail: [])) }
                 #expect(state.completedStop == owner)

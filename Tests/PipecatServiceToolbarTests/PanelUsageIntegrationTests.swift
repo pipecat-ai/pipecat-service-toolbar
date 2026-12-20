@@ -110,6 +110,54 @@ struct PanelUsageIntegrationTests {
         await app.shutdownAll()
     }
 
+    @Test func wrongMethodsOnKnownRoutesNeverReachAppWork() async throws {
+        let files = try DiscoveryFixture()
+        defer { try? files.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fixture = Fixture()
+        let app = AppModel(paths: .standard(supportOverride: files.root), prober: NoExternalListeners(),
+            preferences: defaults, sampler: ServiceUsageSampler(probe: { fixture.probe($0) }), qualificationProbe: { _ in
+                Issue.record("Wrong method reached qualification")
+                return []
+            })
+        try app.startModelAPI(path: files.socket)
+        let token = app.controlCredentials.issue(name: "fixture").token
+        for ready in [false, true] {
+            if ready {
+                app.finishPreviewBootstrap()
+                var state = ServiceLifecycleTests.state(.running, server: ServerID(1))
+                state.running = .init(pid: 4242, port: state.port, rate: 24000, model: nil, since: Date())
+                app.model(.tone).driver.setPreviewState(state)
+            }
+            for enabled in [false, true] {
+                app.controlCredentials.enabled = enabled
+                try await Task.detached { try files.python("""
+                    def wire(route, method, headers):
+                        client = Client("localhost")
+                        try:
+                            client.request(method, route, headers=headers)
+                            response = client.getresponse()
+                            return response.status, response.getheader("Allow"), response.getheader("WWW-Authenticate"), json.load(response)
+                        finally:
+                            client.close()
+                    for route, allowed in [("/v1/models", "GET"), ("/v1/models?kind=tts", "GET"),
+                                            ("/v1/models?kind=invalid", "GET"), ("/v1/models/tone", "GET"),
+                                            ("/v1/models/tone/config", "GET"), ("/v1/models/tone/start", "POST"),
+                                            ("/v1/models/tone/stop", "POST")]:
+                        for method in ["GET", "POST", "PUT", "DELETE", "PATCH"]:
+                            if method == allowed:
+                                continue
+                            for headers in [{}, {"Authorization": "Bearer invalid"}, {"Authorization": "Bearer \(token)"}]:
+                                assert wire(route, method, headers) == (405, allowed, None, {"error": "method_not_allowed"}), (route, method)
+                    """) }.value
+            }
+        }
+        #expect(fixture.history.isEmpty)
+        await app.shutdownAll()
+    }
+
     enum InstallationChange: CaseIterable { case none, refresh, install, remove, environmentRead }
     @Test(.timeLimit(.minutes(1)), arguments: InstallationChange.allCases)
     func discoveryRejectsChangedInstallationEpoch(change: InstallationChange) async throws {

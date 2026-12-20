@@ -216,3 +216,12 @@ Missing supervised PID defaults to the launched child PID. Repeated start of
 a running service takes a fresh sample through the shared usage sampler and
 rechecks the same owner and authorization before acknowledging readiness.
 An API-origin bind failure records a port conflict without external adoption.
+
+
+2026-12-20 review follow-up. One target classifier selects the known discovery or
+exact control route before method validation. Wrong methods on known paths return
+405 with response-owned Allow metadata before authorization, app readiness,
+qualification or sampling. Unmatched POST retains control authorization and
+readiness precedence, and malformed discovery retains its GET phase gate.
+Stop admission checks the driver's start reservation before any usage probe,
+as well as the existing dispatch guard.

@@ -39,8 +39,11 @@ the observed model ID (nullable), port and sample rate.
 An empty inventory returns HTTP 200 with an empty array. Errors have a string
 `error` field. HTTP 503 distinguishes `bootstrap_pending`, `bootstrap_failed`,
 `resetting` and `shutting_down`. Unknown models and routes return 404.
-Unsupported methods return 405 with an `Allow` header (`POST` for exact control
-paths and `GET` otherwise). Invalid requests and filters return 400.
+Unsupported methods on known paths return 405 with an `Allow` header (`POST` for exact control
+paths and `GET` for discovery paths), before checking credentials or app readiness.
+An unmatched POST checks control authorization and app readiness before returning 404.
+Other unsupported methods on unmatched paths return 405 with `Allow: GET`.
+Invalid GET requests and filters return 400 once the inventory is ready.
 
 ## Python example
 
@@ -120,7 +123,10 @@ Repeating an intent whose requested state already holds returns HTTP 200 with
 with `{"error":"start_unqualified","reason":"…"}`, where `reason` explains the denial.
 Apple Speech stops synchronously and returns HTTP 200 with `{"status":"completed"}`. Transitions still in progress, including subprocess
 shutdown, return 202 with `{"status":"accepted"}`. Poll the model
-detail to observe completion. A concurrent toolbar Stop that finishes for the observed owner returns 200. Opposing transitions return 409. Stop checks
+detail to observe completion. After rechecking authorization, app generation and
+the same owner, a concurrent Stop acknowledges a service already stopping with 202
+or an explicit Stop completed for that owner with 200, even if its earlier usage
+sample is busy, unknown or expired. Opposing transitions return 409. Stop checks
 the loopback listening socket's ownership and its established connections, including Try It, independently
 of discovery. Positive usage or replaced ownership returns 409. Unknown usage or a probe begun more
 than five seconds ago returns 503 and can be retried. Elapsed time includes system sleep. A client can still connect between the check

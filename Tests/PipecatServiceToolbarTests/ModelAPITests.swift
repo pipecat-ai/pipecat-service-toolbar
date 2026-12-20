@@ -52,6 +52,22 @@ struct ModelAPITests {
         }
     }
 
+    @Test func discoveryOnlyResponsePreservesUnsupportedControlMethodContract() {
+        let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:], owners: [:])
+        for action in ["start", "stop"] {
+            let target = "/v1/models/tone/" + action
+            for method in ["GET", "POST", "DELETE", "PUT"] {
+                let response = ModelAPI.respond(method: method, target: target, phase: .ready, states: [:], usage: usage)
+                #expect(response.status == 405 && response.allowedMethod == .post)
+            }
+            if case .control(let route) = ModelAPI.requestRoute(method: "POST", target: target, phase: .ready) {
+                #expect(route?.service == .tone)
+            } else {
+                Issue.record("POST did not select control dispatch")
+            }
+        }
+    }
+
     @Test(arguments: [Service.appleSpeech, .tone], [ClientCount.known(0), .known(1), .unknown])
     func endpointsRequireOwnedUsageProof(service: Service, count: ClientCount) throws {
         for matchesOwner in [false, true] {

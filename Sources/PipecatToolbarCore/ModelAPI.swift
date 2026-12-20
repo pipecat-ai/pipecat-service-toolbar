@@ -3,9 +3,11 @@ import Foundation
 public struct ModelAPIResponse: Sendable {
     public let status: Int
     public let body: Data
+    package let allowedMethod: ModelAPI.Method?
 
-    fileprivate init(_ status: Int, _ object: [String: Any]) {
+    fileprivate init(_ status: Int, _ object: [String: Any], allowedMethod: ModelAPI.Method? = nil) {
         self.status = status
+        self.allowedMethod = allowedMethod
         body = try! JSONSerialization.data(withJSONObject: object)
     }
 
@@ -55,24 +57,76 @@ public enum ModelAPI {
         }
     }
 
-    package static func discoveryRoute(method: String, target: String, phase: AppPhase) -> DiscoveryRoute {
-        guard method == "GET" else { return .rejected(.error(405, "method_not_allowed")) }
-        if let error = phaseError(phase) { return .rejected(error) }
+    package enum Method: String { case get = "GET", post = "POST" }
+    package enum ControlAction { case start, stop }
+    package struct ControlRoute {
+        let service: Service
+        let action: ControlAction
+    }
+    package enum RequestRoute {
+        case discovery(DiscoveryRoute)
+        case control(ControlRoute?)
+        case rejected(ModelAPIResponse)
+    }
+
+    private static func methodNotAllowed(_ method: Method) -> ModelAPIResponse {
+        ModelAPIResponse(405, ["error": "method_not_allowed"], allowedMethod: method)
+    }
+
+    package static func requestRoute(method: String, target: String, phase: @autoclosure () -> AppPhase) -> RequestRoute {
+        let parsed = parseTarget(target)
+        switch parsed {
+        case .control:
+            guard method == Method.post.rawValue else { return .rejected(methodNotAllowed(.post)) }
+            return parsed
+        case .discovery:
+            guard method == Method.get.rawValue else { return .rejected(methodNotAllowed(.get)) }
+        case .rejected:
+            // Preserve authorization and phase precedence for unmatched POST targets.
+            if method == Method.post.rawValue { return .control(nil) }
+            guard method == Method.get.rawValue else { return .rejected(methodNotAllowed(.get)) }
+        }
+        if let error = phaseError(phase()) { return .rejected(error) }
+        return parsed
+    }
+
+    private static func parseTarget(_ target: String) -> RequestRoute {
         guard let url = URLComponents(string: target), url.host == nil, url.scheme == nil,
             url.fragment == nil
         else { return .rejected(.error(400, "bad_request")) }
         let path = url.percentEncodedPath.components(separatedBy: "/")
         guard path.starts(with: ["", "v1", "models"]) else { return .rejected(.error(404, "not_found")) }
         let filters = url.queryItems ?? []
-        guard
-            filters.allSatisfy(validFilter),
-            filters.isEmpty || path.count == 3
-        else { return .rejected(.error(400, "invalid_filter")) }
-        if path.count == 3 { return .list(filters) }
-        guard path.count >= 4, let service = Service(rawValue: path[3]) else { return .rejected(.error(404, "not_found")) }
-        if path.count == 4 { return .detail(service) }
-        if path.count == 5, path[4] == "config" { return .config(service) }
-        return .rejected(.error(404, "not_found"))
+        let service = path.count >= 4 ? Service(rawValue: path[3]) : nil
+        // Control accepts only the literal target, with no query or encoded alias.
+        if path.count == 5, let service,
+            target == "/v1/models/\(service.rawValue)/\(path[4])" {
+            switch path[4] {
+            case "start": return .control(.init(service: service, action: .start))
+            case "stop": return .control(.init(service: service, action: .stop))
+            default: break
+            }
+        }
+        let route: DiscoveryRoute
+        if path.count == 3 { route = .list(filters) }
+        else if path.count == 4, let service { route = .detail(service) }
+        else if path.count == 5, let service, path[4] == "config" { route = .config(service) }
+        else {
+            if !filters.isEmpty { return .rejected(.error(400, "invalid_filter")) }
+            return .rejected(.error(404, "not_found"))
+        }
+        guard filters.allSatisfy(validFilter), filters.isEmpty || path.count == 3
+        else { return .discovery(.rejected(.error(400, "invalid_filter"))) }
+        return .discovery(route)
+    }
+
+    package static func discoveryRoute(method: String, target: String, phase: AppPhase) -> DiscoveryRoute {
+        switch requestRoute(method: method, target: target, phase: phase) {
+        case .discovery(let route): return route
+        case .rejected(let response): return .rejected(response)
+        case .control(let route):
+            return .rejected(methodNotAllowed(route == nil ? .get : .post))
+        }
     }
 
     public static func respond(
@@ -152,18 +206,30 @@ public enum ModelAPI {
         }
     }
 
-    package static func controlRoute(_ target: String) -> (service: Service, action: String)? {
-        let parts = target.components(separatedBy: "/")
-        guard parts.count == 5, parts.starts(with: ["", "v1", "models"]),
-            ["start", "stop"].contains(parts[4]), let service = Service(rawValue: parts[3])
-        else { return nil }
-        return (service, parts[4])
-    }
-
     @MainActor
     public static func control(
         target: String, authorization: String?, credentials: ModelControlAuthorization,
         phase: @escaping @MainActor () -> AppPhase, generation: @escaping @MainActor () -> UInt64, state: (Service) -> LifecycleState?,
+        hasPendingStart: (Service) -> Bool,
+        instant: () -> ContinuousClock.Instant = { .now },
+        probe: @escaping @MainActor (ServiceRunningInfo) async -> ClientCount,
+        start: @MainActor (Service, () -> Bool) async -> APIIntentResult, stop: (Service, ServerID?) -> APIIntentResult
+    ) async -> ModelAPIResponse {
+        switch requestRoute(method: "POST", target: target, phase: phase()) {
+        case .rejected(let response): return response
+        case .discovery: return methodNotAllowed(.get)
+        case .control(let route):
+            return await control(route: route, authorization: authorization, credentials: credentials,
+                phase: phase, generation: generation, state: state, hasPendingStart: hasPendingStart,
+                instant: instant, probe: probe, start: start, stop: stop)
+        }
+    }
+
+    @MainActor
+    package static func control(
+        route: ControlRoute?, authorization: String?, credentials: ModelControlAuthorization,
+        phase: @escaping @MainActor () -> AppPhase, generation: @escaping @MainActor () -> UInt64, state: (Service) -> LifecycleState?,
+        hasPendingStart: (Service) -> Bool,
         instant: () -> ContinuousClock.Instant = { .now },
         probe: @escaping @MainActor (ServiceRunningInfo) async -> ClientCount,
         start: @MainActor (Service, () -> Bool) async -> APIIntentResult, stop: (Service, ServerID?) -> APIIntentResult
@@ -174,11 +240,12 @@ public enum ModelAPI {
             return phaseError(phase())
         }
         if let error = rejection() { return error }
-        guard let (service, action) = controlRoute(target),
-            let initial = state(service), initial.isInstalled, !initial.phase.isExternal
+        guard let route,
+            let initial = state(route.service), initial.isInstalled, !initial.phase.isExternal
         else { return .error(404, "not_found") }
+        let service = route.service
         let owner = initial.server ?? initial.native
-        if action == "start" {
+        if route.action == .start {
             if let pending = credentials.checkingStops[service], pending.owner == owner, pending.generation == generation() {
                 return .error(409, "transition_conflict")
             }
@@ -197,6 +264,8 @@ public enum ModelAPI {
             }
             return denial ?? intentResponse(result)
         }
+        // A start reservation can resolve while the stop awaits its usage sample.
+        guard !hasPendingStart(service) else { return .error(409, "transition_conflict") }
         if initial.phase == .running {
             guard let listener = readyListener(initial), let owner else { return .error(409, "ownership_changed") }
             let appEpoch = generation()

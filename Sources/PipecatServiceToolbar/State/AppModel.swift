@@ -62,16 +62,20 @@ final class AppModel {
     }
 
     private func modelResponse(method: String, target: String, authorization: String?) async -> ModelAPIResponse {
-        if method == "POST" {
+        let route: ModelAPI.DiscoveryRoute
+        switch ModelAPI.requestRoute(method: method, target: target, phase: phase) {
+        case .rejected(let response): return response
+        case .discovery(let discovery): route = discovery
+        case .control(let control):
             return await ModelAPI.control(
-                target: target, authorization: authorization, credentials: controlCredentials,
+                route: control, authorization: authorization, credentials: controlCredentials,
                 phase: { self.phase }, generation: { self.inventoryGeneration },
                 state: { self.model($0).driver.observationState },
+                hasPendingStart: { self.model($0).driver.hasPendingAPIStart },
                 probe: { await self.probeOwnedListener($0) },
                 start: { await self.model($0).requestAPIStart(stillAuthorized: $1) },
                 stop: { self.model($0).requestAPIStop(expected: $1) })
         }
-        let route = ModelAPI.discoveryRoute(method: method, target: target, phase: phase)
         if case .rejected(let response) = route { return response }
         var qualified: Set<Service> = []
         await refreshUsage()
