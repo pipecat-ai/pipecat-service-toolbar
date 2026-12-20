@@ -19,6 +19,21 @@ struct DiscoveryFixture {
     }
 
     func python(_ script: String) throws {
+        let result = try pythonResult(script)
+        #expect(result.status == 0, "\(result.diagnostics)")
+    }
+
+    func pythonAsync(_ script: String) async throws {
+        // The socket handler needs Swift executor threads while the Python client waits.
+        let result = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(with: Result { try pythonResult(script) })
+            }
+        }
+        #expect(result.status == 0, "\(result.diagnostics)")
+    }
+
+    private func pythonResult(_ script: String) throws -> (status: Int32, diagnostics: String) {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -27,7 +42,7 @@ struct DiscoveryFixture {
         try process.run()
         let diagnostics = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        #expect(process.terminationStatus == 0, "\(String(decoding: diagnostics, as: UTF8.self))")
+        return (process.terminationStatus, String(decoding: diagnostics, as: UTF8.self))
     }
 
     static let client = """

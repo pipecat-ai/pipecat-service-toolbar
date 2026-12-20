@@ -133,7 +133,9 @@ struct PanelUsageIntegrationTests {
             }
             for enabled in [false, true] {
                 app.controlCredentials.enabled = enabled
-                try await Task.detached { try files.python("""
+                let appReady = ready ? "True" : "False"
+                let controlEnabled = enabled ? "True" : "False"
+                try await files.pythonAsync("""
                     def wire(route, method, headers):
                         client = Client("localhost")
                         try:
@@ -151,7 +153,16 @@ struct PanelUsageIntegrationTests {
                                 continue
                             for headers in [{}, {"Authorization": "Bearer invalid"}, {"Authorization": "Bearer \(token)"}]:
                                 assert wire(route, method, headers) == (405, allowed, None, {"error": "method_not_allowed"}), (route, method)
-                    """) }.value
+                    for route, read_status in [("/v1/models/missing", 404),
+                                               ("/v1/models/tone/start?x=1", 400),
+                                               ("/v1/models#fragment", 400)]:
+                        assert wire(route, "GET", {})[:3] == (read_status if \(appReady) else 503, None, None)
+                        assert wire(route, "DELETE", {})[:3] == (405, "GET", None)
+                        for authorized, headers in [(False, {}), (False, {"Authorization":"Bearer invalid"}),
+                                                     (True, {"Authorization":"Bearer \(token)"})]:
+                            status = 403 if not \(controlEnabled) else 401 if not authorized else 404 if \(appReady) else 503
+                            assert wire(route, "POST", headers)[:3] == (status, None, "Bearer" if status == 401 else None)
+                    """)
             }
         }
         #expect(fixture.history.isEmpty)

@@ -107,58 +107,49 @@ struct ModelControlAuthorizationTests {
         let world = World()
         defer { world.cleanup() }
         await world.driver.refresh()
-        let files = try DiscoveryFixture()
-        defer { try? files.remove() }
-        let socket = try ModelAPISocket(path: files.socket) { method, target, header in
-            await world.respond(method, target, header)
-        }
-        defer { socket.stop() }
         let token = world.credentials.issue(name: "fixture").token
+        let cases: [(String, ModelAPI.Method?, Int?)] = [
+            ("/v1/models", .get, 200), ("/v1/models?kind=invalid", .get, 400),
+            ("/v1/models/tone", .get, 200), ("/v1/models/tone/config", .get, 200),
+            ("/v1/models/tone?kind=tts", .get, 400),
+            ("/v1/models/tone/start", .post, nil), ("/v1/models/tone/stop", .post, nil),
+            ("/v1/models/unknown", nil, 404), ("/v1/models/%74one", nil, 404),
+            ("/v1/models/tone/%63onfig", nil, 404), ("/v1/models/tone/start?x=1", nil, 400),
+            ("/v1/models/tone/stop#frag", nil, 400), ("http://localhost/v1/models", nil, 400),
+            ("/v1/models/", nil, 404), ("/v1/models/tone/config/extra", nil, 404),
+        ]
         for phase in [AppPhase.ready, .idle, .bootstrapping, .failed("fixture"), .resetting, .shuttingDown] {
             world.phase = phase
             for enabled in [false, true] {
                 world.credentials.enabled = enabled
-                let phaseReady = phase == .ready ? "True" : "False"
-                let controlEnabled = enabled ? "True" : "False"
-                try await Task.detached { try files.python("""
-                    def wire(route, method, headers):
-                        client = Client("localhost")
-                        try:
-                            client.request(method, route, headers=headers)
-                            response = client.getresponse()
-                            json.load(response)
-                            return response.status, response.getheader("Allow"), response.getheader("WWW-Authenticate")
-                        finally:
-                            client.close()
-                    cases = [
-                        ("/v1/models", "GET", 200), ("/v1/models?kind=invalid", "GET", 400),
-                        ("/v1/models/tone", "GET", 200), ("/v1/models/tone/config", "GET", 200),
-                        ("/v1/models/tone?kind=tts", "GET", 400),
-                        ("/v1/models/tone/start", "POST", None), ("/v1/models/tone/stop", "POST", None),
-                        ("/v1/models/unknown", None, 404), ("/v1/models/%74one", None, 404),
-                        ("/v1/models/tone/%63onfig", None, 404), ("/v1/models/tone/start?x=1", None, 400),
-                        ("/v1/models/tone/stop#frag", None, 400), ("http://localhost/v1/models", None, 400),
-                        ("/v1/models/", None, 404), ("/v1/models/tone/config/extra", None, 404),
-                    ]
-                    for route, allowed, get_status in cases:
-                        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"]:
-                            for auth, headers in [(False, {}), (False, {"Authorization": "Bearer invalid"}),
-                                                  (True, {"Authorization": "Bearer \(token)"})]:
-                                if allowed == "POST" and method == "POST" and auth and \(controlEnabled) and \(phaseReady):
-                                    continue # Valid lifecycle dispatch has its own integration matrix.
-                                if allowed is not None and method != allowed:
-                                    expected = (405, allowed, None)
-                                elif method == "GET":
-                                    expected = (get_status if \(phaseReady) else 503, None, None)
-                                elif method == "POST":
-                                    status = 403 if not \(controlEnabled) else 401 if not auth else 404 if \(phaseReady) else 503
-                                    expected = (status, None, "Bearer" if status == 401 else None)
-                                else:
-                                    expected = (405, "GET", None)
-                                assert wire(route, method, headers) == expected, (route, method, expected)
-                    """) }.value
+                for (route, allowed, getStatus) in cases {
+                    for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+                        for authorization in [nil, "Bearer invalid", "Bearer " + token] {
+                            let authorized = authorization == "Bearer " + token
+                            if allowed == .post && method == "POST" && authorized && enabled && phase == .ready {
+                                // Valid lifecycle dispatch has its own integration matrix.
+                                continue
+                            }
+                            let expected: (Int, ModelAPI.Method?)
+                            if let allowed, method != allowed.rawValue {
+                                expected = (405, allowed)
+                            } else if method == "GET" {
+                                expected = (phase == .ready ? getStatus! : 503, nil)
+                            } else if method == "POST" {
+                                let status = !enabled ? 403 : !authorized ? 401 : phase == .ready ? 404 : 503
+                                expected = (status, nil)
+                            } else {
+                                expected = (405, .get)
+                            }
+                            let response = await world.respond(method, route, authorization)
+                            #expect(response.status == expected.0 && response.allowedMethod == expected.1,
+                                "phase=\(phase) enabled=\(enabled) authorized=\(authorized) \(method) \(route)")
+                        }
+                    }
+                }
             }
         }
+        #expect(world.stateReads == 0)
         world.phase = .ready
         world.credentials.enabled = true
         for state in [
@@ -166,16 +157,15 @@ struct ModelControlAuthorizationTests {
             ServiceLifecycleTests.state(.external(Service.tone.info.port, .init(backendName: "tone")), server: nil),
         ] {
             world.replacement = state
-            try await Task.detached { try files.python("""
-                valid = {"Authorization": "Bearer \(token)"}
-                for route in ["/v1/models/tone", "/v1/models/tone/config"]:
-                    assert request(route)[0] == 404
-                    assert request(route, "POST", valid)[0] == 405
-                for action in ["start", "stop"]:
-                    route = "/v1/models/tone/" + action
-                    assert request(route, "POST", valid)[0] == 404
-                    assert request(route)[0] == 405
-                """) }.value
+            for route in ["/v1/models/tone", "/v1/models/tone/config"] {
+                #expect(await world.respond("GET", route, nil).status == 404)
+                #expect(await world.respond("POST", route, "Bearer " + token).status == 405)
+            }
+            for action in ["start", "stop"] {
+                let route = "/v1/models/tone/" + action
+                #expect(await world.respond("POST", route, "Bearer " + token).status == 404)
+                #expect(await world.respond("GET", route, nil).status == 405)
+            }
         }
         #expect(world.starts == 0 && world.stops == 0 && world.probes == 0)
     }
