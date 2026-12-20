@@ -228,6 +228,7 @@ public final class ModelAPISocket: Sendable {
                     !value.contains(where: { "/?#@,\\".contains($0) }),
                     let authority = URLComponents(string: "http://" + value),
                     let host = authority.host, !host.isEmpty,
+                    validIPLiteral(value),
                     authority.user == nil, authority.password == nil,
                     authority.path.isEmpty, authority.query == nil, authority.fragment == nil
                 else { return nil }
@@ -244,6 +245,41 @@ public final class ModelAPISocket: Sendable {
         }
         guard sawHost else { return nil }
         return (String(parts[0]), String(parts[1]), authorization)
+    }
+
+    private static func validIPLiteral(_ authority: String) -> Bool {
+        guard authority.hasPrefix("[") else { return !authority.contains("[") && !authority.contains("]") }
+        guard let end = authority.firstIndex(of: "]") else { return false }
+        let literal = authority[authority.index(after: authority.startIndex)..<end]
+        if literal.first == "v" || literal.first == "V" {
+            let parts = literal.dropFirst().split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+            return parts.count == 2 && !parts[0].isEmpty && parts[0].allSatisfy { $0.isASCII && $0.isHexDigit }
+                && !parts[1].isEmpty && parts[1].allSatisfy {
+                    $0.isASCII && ($0.isLetter || $0.isNumber || "-._~!$&'()*+;=:".contains($0))
+                }
+        }
+        let addressText: Substring
+        if let zone = literal.range(of: "%25") {
+            addressText = literal[..<zone.lowerBound]
+            let scope = literal[zone.upperBound...]
+            guard !scope.isEmpty else { return false }
+            var remaining = scope[...]
+            while let first = remaining.first {
+                remaining = remaining.dropFirst()
+                if first == "%" {
+                    let hex = remaining.prefix(2)
+                    guard hex.count == 2, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
+                    remaining = remaining.dropFirst(2)
+                } else if !(first.isASCII && (first.isLetter || first.isNumber || "-._~".contains(first))) {
+                    return false
+                }
+            }
+        } else {
+            addressText = literal
+        }
+        guard !addressText.contains("%") else { return false }
+        var address = in6_addr()
+        return inet_pton(AF_INET6, String(addressText), &address) == 1
     }
 
     private static func reply(_ result: ModelAPIResponse, to fd: Int32) {

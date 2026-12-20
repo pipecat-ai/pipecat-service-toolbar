@@ -69,13 +69,18 @@ struct ModelAPISocketTests {
         }
         for (host, valid) in [
             ("", false), ("Host: localhost", true), ("host: localhost:80", true),
-            ("Host: [::1]:80", true), ("Host:", false), ("Host: localhost/path", false),
+            ("Host: [::1]:80", true), ("Host: [garbage]", false), ("Host: [:::]", false),
+            ("Host: [v1.foo]", true), ("Host: [vg.foo]", false), ("Host: [v1.]", false),
+            ("Host: [fe80::1%25en0]", true), ("Host: [fe80::1%00]", false), ("Host: [::1%25]", false),
+            ("Host: [fe80::1%25en%30]", true), ("Host: [fe80::1%25en%xx]", false),
+            ("Host: [::ffff:127.0.0.1]", true), ("Host: [2001:db8::1]", true),
+            ("Host: 127.0.0.1:80", true), ("Host:", false), ("Host: localhost/path", false),
             ("Host: user@localhost", false), ("Host: a b", false),
             ("Host: localhost\r\nHost: localhost", false),
         ] {
             let line = "POST /v1/models/tone/start HTTP/1.1"
             let header = host.isEmpty ? line : line + "\r\n" + host
-            #expect((ModelAPISocket.parseHeader(header) != nil) == valid)
+            #expect((ModelAPISocket.parseHeader(header) != nil) == valid, "\(header)")
         }
         for rc: Int32 in [0, -1] {
             for uid: uid_t in [10, 11] {
