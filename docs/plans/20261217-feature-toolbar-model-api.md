@@ -176,3 +176,16 @@ all callers have received a result. Concurrent callers share the qualification a
 dispatch outcome, subject to each caller's authorization and the current app generation.
 A stop during the reservation returns a transition conflict. Both discovery and the
 idempotent start response check subprocess liveness during exit-event drain.
+
+
+## Review follow-up (2026-12-20)
+
+Restore membership remains governed exclusively by the exhaustive `WantedTransition`
+policy. API intent kinds are distinct and the pre-event API-launch origin selects
+the preserve rule for ready, launch failure and exit. A user Stop retains its ordinary
+membership effect. The stop controller acknowledges an already-stopping owned
+server after validating authorization and ownership, even when its earlier probe
+can no longer establish zero usage. The app sampler retains invalidated and independent
+stop probes until they return, closes probe admission on quit, and drains them
+before shutdown completes. Discovery compares the candidate lifecycle state across
+qualification to catch receipt-invalidating transitions that retain the service ID.

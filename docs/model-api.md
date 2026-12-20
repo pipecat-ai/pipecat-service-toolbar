@@ -107,7 +107,7 @@ again before any launch. A stop during the pending start returns 409.
 If a process has already exited while its supervised events are draining,
 start returns a retryable HTTP 503.
 Discovery returns HTTP 503 with `generation_changed` if installation candidates
-change during qualification. Retry to read the latest inventory.
+or their lifecycle state change during qualification. Retry to read the latest inventory.
 
 Repeating an intent whose requested state already holds returns HTTP 200 with
 `{"status":"already_satisfied"}`. An unqualified offline launch returns HTTP 409

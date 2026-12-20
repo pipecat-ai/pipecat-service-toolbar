@@ -68,11 +68,8 @@ final class AppModel {
                 phase: { self.phase }, generation: { self.inventoryGeneration },
                 state: { self.model($0).driver.observationState },
                 probe: { listener in
-                    await Task.detached(priority: .utility) {
-                        let sample = PortProbe.sample(owners: [listener.port: listener.pid],
-                                                      appPid: ProcessInfo.processInfo.processIdentifier)
-                        return sample.inclusive[listener.port] ?? .unknown
-                    }.value
+                    let counts = await self.sampler.freshProbe([listener.port: listener.pid])
+                    return counts[listener.port] ?? .unknown
                 },
                 start: { await self.model($0).requestAPIStart(stillAuthorized: $1) },
                 stop: { self.model($0).requestAPIStop(expected: $1) })
@@ -87,6 +84,7 @@ final class AppModel {
                     }.map(\.service))
                 }
                 let candidates = installedCandidates()
+                let installation = states.filter { candidates.contains($0.key) }
                 if !candidates.isEmpty {
                     let generation = inventoryGeneration
                     if let qualificationProbe {
@@ -94,7 +92,10 @@ final class AppModel {
                     } else if let manager {
                         qualified = await manager.qualifiedAPIStarts(for: candidates)
                     }
-                    if phase == .ready, generation != inventoryGeneration || candidates != installedCandidates() {
+                    if phase == .ready,
+                        generation != inventoryGeneration || candidates != installedCandidates()
+                        || installation != states.filter({ candidates.contains($0.key) })
+                    {
                         return .error(503, "generation_changed")
                     }
                 }
@@ -319,7 +320,7 @@ final class AppModel {
         if phase == .resetting || phase == .shuttingDown {
             inventoryGeneration &+= 1
             sampledListeners = [:]
-            sampler.invalidate()
+            if phase == .shuttingDown { sampler.close() } else { sampler.invalidate() }
             usage = nil
         }
         for effect in effects {
@@ -457,6 +458,7 @@ final class AppModel {
             for model in services {
                 group.addTask { await model.shutdown() }
             }
+            group.addTask { await self.sampler.drain() }
             // The discovery pass `stop()` cancelled, with its probes and owner lookups.
             let discovery = self.discovery
             group.addTask { await discovery.drain() }

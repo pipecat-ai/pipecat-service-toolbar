@@ -85,6 +85,93 @@ struct PanelUsageIntegrationTests {
         await app.shutdownAll()
     }
 
+    enum InstallationChange: CaseIterable { case none, refresh, install, remove, environmentRead }
+    @Test(.timeLimit(.minutes(1)), arguments: InstallationChange.allCases)
+    func discoveryRejectsChangedInstallationEpoch(change: InstallationChange) async throws {
+        let files = try DiscoveryFixture()
+        defer { try? files.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let app = AppModel(paths: .standard(supportOverride: files.root), prober: NoExternalListeners(),
+            preferences: defaults, qualificationProbe: { _ in
+                started.continuation.finish()
+                for await _ in release.stream {}
+                return [.tone]
+            })
+        app.finishPreviewBootstrap()
+        var state = LifecycleState(info: Service.tone.info)
+        state.phase = .installed
+        state.environment = .ready(ServiceLifecycleTests.marker)
+        state.requested = true
+        app.model(.tone).driver.setPreviewState(state)
+        try app.startModelAPI(path: files.socket)
+        let expected = change == .none ? 200 : 503
+        let get = Task.detached { try files.python("assert request('/v1/models/tone')[0] == \(expected)") }
+        for await _ in started.stream {}
+        switch change {
+        case .none: break
+        case .refresh: _ = ServiceLifecycle.reduce(&state, .refreshRequested)
+        case .install: _ = ServiceLifecycle.reduce(&state, .installRequested(managerAvailable: true))
+        case .remove: _ = ServiceLifecycle.reduce(&state, .removeRequested(deleteModel: true, managerAvailable: true))
+        case .environmentRead: _ = ServiceLifecycle.reduce(&state, .environmentRead(.missing, epoch: state.epoch))
+        }
+        #expect(state.isInstalled)
+        app.model(.tone).driver.setPreviewState(state)
+        release.continuation.finish()
+        try await get.value
+        await app.shutdownAll()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func shutdownWaitsForInvalidatedUsageProbe(stopRequest: Bool) async throws {
+        let files = try DiscoveryFixture()
+        defer { try? files.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let sampler = ServiceUsageSampler(probe: { _ in
+            started.continuation.finish()
+            // This detached operation intentionally cannot be cancelled by the caller.
+            await Task.detached { for await _ in release.stream {} }.value
+            return [:]
+        })
+        let app = AppModel(paths: .standard(supportOverride: files.root), prober: NoExternalListeners(),
+            preferences: defaults, sampler: sampler)
+        app.finishPreviewBootstrap()
+        var state = LifecycleState(info: Service.appleSpeech.info)
+        state.phase = .running
+        state.native = ServerID(1)
+        state.running = .init(pid: 42, port: state.port, rate: 16000, model: nil, since: Date())
+        app.model(.appleSpeech).driver.setPreviewState(state)
+        let request: Task<Void, Error>?
+        if stopRequest {
+            app.controlCredentials.enabled = true
+            let client = app.controlCredentials.issue(name: "fixture")
+            try app.startModelAPI(path: files.socket)
+            let route = "/v1/models/" + Service.appleSpeech.rawValue + "/stop"
+            request = Task.detached {
+                try files.python("assert request('\(route)', 'POST', {'Authorization': 'Bearer \(client.token)'})[0] == 503")
+            }
+        } else {
+            request = nil
+            app.panelVisibilityChanged(true)
+        }
+        for await _ in started.stream {}
+        var completed = false
+        let shutdown = Task { await app.shutdownAll(); completed = true }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!completed)
+        release.continuation.finish()
+        await shutdown.value
+        #expect(completed)
+        try await request?.value
+    }
+
     @Test(.timeLimit(.minutes(1))) func sampleExpiryInvalidatesObservedConnectionLabelWithoutAnotherProbe() async throws {
         let directory = try DiscoveryFixture()
         defer { try? directory.remove() }

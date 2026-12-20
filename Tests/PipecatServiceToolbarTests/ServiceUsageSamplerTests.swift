@@ -123,6 +123,32 @@ import Testing
         #expect(sampler.snapshot().counts[8011] == .unknown)
     }
 
+    @Test func closeDrainsInvalidatedAndFreshProbesAndRejectsNewWork() async {
+        let probe = Probe()
+        let sampler = ServiceUsageSampler(probe: { await probe.run(Array($0.keys)) })
+        sampler.setOwners([8011: 10])
+        let delayed = Task { await sampler.refresh() }
+        for await _ in probe.started.stream {}
+        sampler.invalidate()
+        sampler.setOwners([8011: 11])
+        #expect(await sampler.refresh().counts == [8011: .known(1)])
+        #expect(await sampler.freshProbe([8011: 11]) == [8011: .unknown])
+        #expect(sampler.snapshot().counts == [8011: .known(1)])
+        sampler.close()
+        var drained = false
+        let shutdown = Task { await sampler.drain(); drained = true }
+        await Task.yield()
+        #expect(!drained)
+        sampler.setOwners([8012: 12])
+        #expect(await sampler.refresh().counts.isEmpty)
+        #expect(await sampler.freshProbe([8012: 12]).isEmpty)
+        #expect(await probe.batches.count == 3)
+        await probe.release()
+        await shutdown.value
+        #expect(drained)
+        #expect(await delayed.value.counts.isEmpty)
+    }
+
     @Test func delayedZeroFromPreviousOwnerCannotOverwriteSamePortReplacement() async {
         let probe = Probe()
         let sampler = ServiceUsageSampler(probe: { await probe.run(Array($0.keys)) })

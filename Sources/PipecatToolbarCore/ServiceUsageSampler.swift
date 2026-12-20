@@ -17,6 +17,8 @@ public final class ServiceUsageSampler {
     private var observedAt: Date?
     private var counts: [Int: ClientCount] = [:]
     private var inFlight: Task<Void, Never>?
+    private var probes: [UUID: Task<[Int: ClientCount], Never>] = [:]
+    private var closed = false
 
     public init(
         instant: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
@@ -33,6 +35,7 @@ public final class ServiceUsageSampler {
     }
 
     public func setOwners(_ owners: [Int: Int32]) {
+        guard !closed else { return }
         guard self.owners != owners else { return }
         invalidate()
         self.owners = owners
@@ -71,7 +74,27 @@ public final class ServiceUsageSampler {
         return deadline < current ? deadline + .seconds(2) : deadline
     }
 
+    /// A stop needs an independent observation, but shutdown must still drain its child.
+    public func freshProbe(_ owners: [Int: Int32]) async -> [Int: ClientCount] {
+        guard !closed else { return [:] }
+        let id = UUID()
+        let task = Task { await probe(owners) }
+        probes[id] = task
+        defer { probes.removeValue(forKey: id) }
+        return await task.value
+    }
+
+    public func close() {
+        closed = true
+        invalidate()
+    }
+
+    public func drain() async {
+        for task in probes.values { _ = await task.value }
+    }
+
     public func refresh() async -> ServiceUsageSnapshot {
+        guard !closed else { return snapshot() }
         if let inFlight {
             await inFlight.value
         } else if !owners.isEmpty, started.map({ instant() - $0 >= .seconds(2) }) ?? true {
@@ -81,7 +104,7 @@ public final class ServiceUsageSampler {
                 guard generation == target else { return }
                 let start = instant()
                 let date = now()
-                let result = await probe(owners)
+                let result = await freshProbe(owners)
                 guard generation == target else { return }
                 started = start
                 observedAt = date
