@@ -54,7 +54,6 @@ import Testing
         private var peak = 0
         private var taskCount = 0
         private var calls = 0
-        let entered = AsyncStream<Void>.makeStream()
         let release = DispatchSemaphore(value: 0)
 
         func run(_ owners: [Int: Int32]) -> [Int: ClientCount] {
@@ -64,8 +63,7 @@ import Testing
                 peak = max(peak, active)
                 if withUnsafeCurrentTask(body: { $0 != nil }) { taskCount += 1 }
             }
-            entered.continuation.yield()
-            _ = release.wait(timeout: .now() + 1)
+            _ = release.wait(timeout: .now() + 10)
             lock.withLock { active -= 1 }
             return owners.mapValues { _ in .known(0) }
         }
@@ -73,18 +71,27 @@ import Testing
         var results: (Int, Int, Int) { lock.withLock { (peak, taskCount, calls) } }
     }
 
-    @Test func blockingProbeWorkersAreBoundedAndDrainQueuedAdmissions() async {
+    private func waitForCalls(_ count: Int, probe: BlockingProbe) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while probe.results.2 < count, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(probe.results.2 >= count)
+    }
+
+    @Test func blockingProbeWorkersAreBoundedAndDrainQueuedAdmissions() async throws {
+        let clock = Clock()
         let probe = BlockingProbe()
-        let sampler = ServiceUsageSampler(blockingProbe: probe.run)
+        defer { for _ in 0..<6 { probe.release.signal() } }
+        let sampler = ServiceUsageSampler(instant: { clock.instant }, blockingProbe: probe.run)
         sampler.setOwners([8011: 11])
         let first = Task { await sampler.refresh() }
-        var entered = probe.entered.stream.makeAsyncIterator()
-        _ = await entered.next()
+        try await waitForCalls(1, probe: probe)
         let fresh = (0..<5).map { index in
             Task { await sampler.freshProbe([8012 + index: 12]) }
         }
-        _ = await entered.next()
-        try? await Task.sleep(for: .milliseconds(50))
+        try await waitForCalls(2, probe: probe)
+        try await Task.sleep(for: .milliseconds(50))
         sampler.close()
         #expect(await sampler.freshProbe([9000: 90]).isEmpty)
         var drained = false
@@ -104,17 +111,16 @@ import Testing
         #expect(calls == 6)
     }
 
-    @Test func queuedProbePastAdmissionBudgetReturnsUnknownWithoutStartingWorker() async {
+    @Test func queuedProbePastAdmissionBudgetReturnsUnknownWithoutStartingWorker() async throws {
         let clock = Clock()
         let probe = BlockingProbe()
+        defer { for _ in 0..<3 { probe.release.signal() } }
         let sampler = ServiceUsageSampler(instant: { clock.instant }, blockingProbe: probe.run)
         let first = Task { await sampler.freshProbe([8011: 11]) }
         let second = Task { await sampler.freshProbe([8012: 12]) }
-        var entered = probe.entered.stream.makeAsyncIterator()
-        _ = await entered.next()
-        _ = await entered.next()
+        try await waitForCalls(2, probe: probe)
         let pending = Task { await sampler.freshProbe([8013: 13]) }
-        try? await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50))
         clock.advance(2.1)
         sampler.close()
         probe.release.signal()
