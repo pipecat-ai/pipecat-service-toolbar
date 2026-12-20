@@ -252,6 +252,9 @@ struct ModelControlAuthorizationTests {
         }
         #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + valid.token).status == expected)
         #expect(world.probes == 2 && world.stops == (laterCount == .known(0) ? 1 : 0))
+        if laterCount != .known(0) {
+            #expect(await world.respond("POST", "/v1/models/tone/start", "Bearer " + valid.token).status == 409)
+        }
     }
 
     enum StartChange: CaseIterable { case none, revoke, disable, generation, phase, lifecycle }

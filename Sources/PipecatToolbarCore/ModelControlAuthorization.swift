@@ -26,22 +26,36 @@ public final class ModelControlAuthorization {
     @MainActor final class StopObservation {
         let owner: ServerID
         let generation: UInt64
-        let started: ContinuousClock.Instant
-        private let probe: @MainActor () async -> ClientCount
-        private(set) var completed = false
-        lazy var sample: Task<ClientCount, Never> = Task { @MainActor in
-            let count = await probe()
-            completed = true
-            return count
+        @MainActor final class Sample {
+            let started: ContinuousClock.Instant
+            private(set) var completed = false
+            private let probe: @MainActor () async -> ClientCount
+            lazy var task: Task<ClientCount, Never> = Task { @MainActor in
+                let count = await probe()
+                completed = true
+                return count
+            }
+
+            init(started: ContinuousClock.Instant, probe: @escaping @MainActor () async -> ClientCount) {
+                self.started = started
+                self.probe = probe
+            }
         }
+        private var latest: Sample?
         var waiters = 0
         var dispatched: APIIntentResult?
 
-        init(owner: ServerID, generation: UInt64, started: ContinuousClock.Instant, probe: @escaping @MainActor () async -> ClientCount) {
+        init(owner: ServerID, generation: UInt64) {
             self.owner = owner
             self.generation = generation
-            self.started = started
-            self.probe = probe
+        }
+
+        // A new sample cannot release the reservation of an earlier participant.
+        func observation(started: ContinuousClock.Instant, probe: @escaping @MainActor () async -> ClientCount) -> Sample {
+            if let latest, !latest.completed || dispatched != nil { return latest }
+            let sample = Sample(started: started, probe: probe)
+            latest = sample
+            return sample
         }
     }
 

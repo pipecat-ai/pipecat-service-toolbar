@@ -35,22 +35,60 @@ public enum ModelAPI {
         state.phase == .running && ServiceCounts.isOwned(state) ? state.running : nil
     }
 
-    public static func respond(
-        method: String, target: String, phase: AppPhase, states: [Service: LifecycleState],
-        usage: ServiceUsageSnapshot, qualifiedStarts: Set<Service> = []
-    ) -> ModelAPIResponse {
-        guard method == "GET" else { return .error(405, "method_not_allowed") }
-        if let error = phaseError(phase) { return error }
+    package enum DiscoveryRoute {
+        case list([URLQueryItem])
+        case detail(Service)
+        case config(Service)
+        case rejected(ModelAPIResponse)
+
+        package func qualificationCandidates(states: [Service: LifecycleState]) -> Set<Service> {
+            let candidates: [Service]
+            switch self {
+            case .list: candidates = Service.allCases
+            case .detail(let service): candidates = [service]
+            case .config, .rejected: candidates = []
+            }
+            return Set(candidates.filter { service in
+                guard let state = states[service] else { return false }
+                return state.isInstalled && !state.phase.isExternal
+            })
+        }
+    }
+
+    package static func discoveryRoute(method: String, target: String, phase: AppPhase) -> DiscoveryRoute {
+        guard method == "GET" else { return .rejected(.error(405, "method_not_allowed")) }
+        if let error = phaseError(phase) { return .rejected(error) }
         guard let url = URLComponents(string: target), url.host == nil, url.scheme == nil,
             url.fragment == nil
-        else { return .error(400, "bad_request") }
+        else { return .rejected(.error(400, "bad_request")) }
         let path = url.percentEncodedPath.components(separatedBy: "/")
-        guard path.starts(with: ["", "v1", "models"]) else { return .error(404, "not_found") }
+        guard path.starts(with: ["", "v1", "models"]) else { return .rejected(.error(404, "not_found")) }
         let filters = url.queryItems ?? []
         guard
             filters.allSatisfy(validFilter),
             filters.isEmpty || path.count == 3
-        else { return .error(400, "invalid_filter") }
+        else { return .rejected(.error(400, "invalid_filter")) }
+        if path.count == 3 { return .list(filters) }
+        guard path.count >= 4, let service = Service(rawValue: path[3]) else { return .rejected(.error(404, "not_found")) }
+        if path.count == 4 { return .detail(service) }
+        if path.count == 5, path[4] == "config" { return .config(service) }
+        return .rejected(.error(404, "not_found"))
+    }
+
+    public static func respond(
+        method: String, target: String, phase: AppPhase, states: [Service: LifecycleState],
+        usage: ServiceUsageSnapshot, qualifiedStarts: Set<Service> = []
+    ) -> ModelAPIResponse {
+        respond(route: discoveryRoute(method: method, target: target, phase: phase),
+                phase: phase, states: states, usage: usage, qualifiedStarts: qualifiedStarts)
+    }
+
+    package static func respond(
+        route: DiscoveryRoute, phase: AppPhase, states: [Service: LifecycleState],
+        usage: ServiceUsageSnapshot, qualifiedStarts: Set<Service>
+    ) -> ModelAPIResponse {
+        if case .rejected(let response) = route { return response }
+        if let error = phaseError(phase) { return error }
         var rows: [[String: Any]] = []
         for service in Service.allCases {
             guard let state = states[service], state.isInstalled, !state.phase.isExternal else {
@@ -71,24 +109,22 @@ public enum ModelAPI {
                 "apiStartAvailable": qualifiedStarts.contains(service),
                 "apiStartDenialReason": (qualifiedStarts.contains(service) ? nil : service.apiStartDenialReason) as Any,
             ]
-            if path.count >= 4, path[3] == service.rawValue {
-                if path.count == 4 { return ModelAPIResponse(200, row) }
-                if path.count == 5, path[4] == "config" {
-                    var format: [String: Any] = ["encoding": "pcm16le", "channels": 1]
-                    if info.kind == .stt { format["sampleRate"] = 16000 }
-                    let defaults: [String: Any] = [
-                        "modelID": info.expectedModel as Any,
-                        "protocol": ServerHelloFrame.supportedProtocolVersion,
-                        "streaming": info.streaming, "port": info.port, "audioFormat": format,
-                    ]
-                    let runtime = running.map {
-                        ["modelID": $0.model as Any, "port": $0.port, "sampleRate": $0.rate]
-                    }
-                    return ModelAPIResponse(
-                        200, ["id": service.rawValue, "defaults": defaults, "runtime": runtime as Any])
+            if case .detail(let requested) = route, requested == service { return ModelAPIResponse(200, row) }
+            if case .config(let requested) = route, requested == service {
+                var format: [String: Any] = ["encoding": "pcm16le", "channels": 1]
+                if info.kind == .stt { format["sampleRate"] = 16000 }
+                let defaults: [String: Any] = [
+                    "modelID": info.expectedModel as Any,
+                    "protocol": ServerHelloFrame.supportedProtocolVersion,
+                    "streaming": info.streaming, "port": info.port, "audioFormat": format,
+                ]
+                let runtime = running.map {
+                    ["modelID": $0.model as Any, "port": $0.port, "sampleRate": $0.rate]
                 }
+                return ModelAPIResponse(
+                    200, ["id": service.rawValue, "defaults": defaults, "runtime": runtime as Any])
             }
-            if filters.allSatisfy({ filter in
+            if case .list(let filters) = route, filters.allSatisfy({ filter in
                 switch filter.name {
                 case "kind": filter.value == info.kind.rawValue
                 case "state": filter.value == status
@@ -98,7 +134,8 @@ public enum ModelAPI {
                 rows.append(row)
             }
         }
-        return path.count == 3 ? ModelAPIResponse(200, ["models": rows]) : .error(404, "not_found")
+        if case .list = route { return ModelAPIResponse(200, ["models": rows]) }
+        return .error(404, "not_found")
     }
 
     private static func phaseError(_ phase: AppPhase) -> ModelAPIResponse? {
@@ -155,11 +192,10 @@ public enum ModelAPI {
             let appEpoch = generation()
             let authEpoch = credentials.epoch
             let pending: ModelControlAuthorization.StopObservation
-            if let existing = credentials.checkingStops[service], existing.owner == owner, existing.generation == appEpoch,
-                !existing.completed || existing.dispatched != nil {
+            if let existing = credentials.checkingStops[service], existing.owner == owner, existing.generation == appEpoch {
                 pending = existing
             } else {
-                pending = .init(owner: owner, generation: appEpoch, started: instant(), probe: { await probe(listener) })
+                pending = .init(owner: owner, generation: appEpoch)
                 credentials.checkingStops[service] = pending
             }
             pending.waiters += 1
@@ -169,7 +205,8 @@ public enum ModelAPI {
                     credentials.checkingStops.removeValue(forKey: service)
                 }
             }
-            let count = await pending.sample.value
+            let sample = pending.observation(started: instant(), probe: { await probe(listener) })
+            let count = await sample.task.value
             if let error = rejection() { return error }
             guard credentials.epoch == authEpoch else { return .error(403, "control_disabled") }
             guard generation() == appEpoch else { return .error(503, "generation_changed") }
@@ -183,7 +220,7 @@ public enum ModelAPI {
                 current.phase == .stopping || readyListener(current) == listener
             else { return .error(409, "ownership_changed") }
             if current.phase == .stopping { return intentResponse(.accepted) }
-            guard instant() - pending.started <= .seconds(5) else { return .error(503, "usage_unknown") }
+            guard instant() - sample.started <= .seconds(5) else { return .error(503, "usage_unknown") }
             switch count {
             case .unknown: return .error(503, "usage_unknown")
             case .known(let value) where value != 0: return .error(409, "model_busy")

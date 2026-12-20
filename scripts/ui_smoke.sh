@@ -32,7 +32,8 @@
 # these values from the arguments) and (b) sets PIPECAT_TOOLBAR_DEFAULTS_SUITE to a throwaway suite
 # the script seeds and deletes, where the app WRITES them (`PreferencesDomain`; launch arguments
 # never shadow writes, so a write is not read back during the run). The script also compares the real
-# domain's `restore.wanted` before and after and fails if it changed.
+# domain's `restore.wanted` before and after and fails if it changed. The suite also disables
+# the model API socket for these launches.
 #
 # Not covered (needs Accessibility, see README.md "Manual UI checklist"):
 # opening the panel, clicking Install/Start, and the port a started service opens.

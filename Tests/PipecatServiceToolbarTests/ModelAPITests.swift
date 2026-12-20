@@ -17,6 +17,40 @@ extension DiscoveryFixture {
 }
 
 struct ModelAPITests {
+    @Test(arguments: ["", "smoke-fixture"])
+    func launchSocketRespectsPreferencesIsolation(suite: String) {
+        let path = ModelAPISocket.launchPath(environment: [PreferencesDomain.suiteVariable: suite])
+        #expect(path == (suite.isEmpty ? ModelAPISocket.defaultPath() : nil))
+        #expect(ModelAPISocket.launchPath(environment: [:]) == ModelAPISocket.defaultPath())
+    }
+
+    @Test func parsedDiscoveryRoutesAndQualificationAgree() {
+        let states = Dictionary(uniqueKeysWithValues: Service.allCases.map {
+            ($0, ServiceLifecycleTests.state(.installed, info: $0.info, server: nil))
+        })
+        let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:])
+        let all = Set(Service.allCases)
+        let cells: [(String, Int, Set<Service>)] = [
+            ("/v1/models", 200, all), ("/v1/models?kind=tts", 200, all),
+            ("/v1/models/tone", 200, [.tone]), ("/v1/models/tone/config", 200, []),
+            ("/v1/models?connected=false", 400, []), ("/v1/models/tone?kind=tts", 400, []),
+            ("/v1/models#fragment", 400, []), ("http://example.com/v1/models", 400, []),
+            ("/v1/models/unknown", 404, []), ("/v1/models/%74one", 404, []),
+            ("/v1/models/tone/%63onfig", 404, []), ("/v1/models/", 404, []),
+            ("/v1/models/tone/config/extra", 404, []), ("/v1/%6dodels", 404, []),
+        ]
+        for (target, readyStatus, candidates) in cells {
+            for phase in [AppPhase.ready, .idle, .bootstrapping, .failed("fixture"), .resetting, .shuttingDown] {
+                for method in ["GET", "DELETE", "PUT", "POST"] {
+                    let route = ModelAPI.discoveryRoute(method: method, target: target, phase: phase)
+                    let expected = method != "GET" ? 405 : phase != .ready ? 503 : readyStatus
+                    #expect(route.qualificationCandidates(states: states) == (expected == 200 ? candidates : []))
+                    #expect(ModelAPI.respond(route: route, phase: phase, states: states, usage: usage, qualifiedStarts: []).status == expected)
+                }
+            }
+        }
+    }
+
     @Test func discoveryContractMatrix() throws {
         let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:])
         func response(_ target: String, _ states: [Service: LifecycleState] = [:]) -> ModelAPIResponse {

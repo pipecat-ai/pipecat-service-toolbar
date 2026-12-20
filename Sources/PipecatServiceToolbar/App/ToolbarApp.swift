@@ -91,10 +91,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 model.beginShutdown()
             }
         }
-        do {
-            try model.startModelAPI()
-        } catch {
-            Log.app.error("Model API setup failed: \(error.localizedDescription, privacy: .public)")
+        if let path = ModelAPISocket.launchPath() {
+            do {
+                try model.startModelAPI(path: path)
+            } catch {
+                Log.app.error("Model API setup failed: \(error.localizedDescription, privacy: .public)")
+            }
         }
         model.bootstrap()
     }

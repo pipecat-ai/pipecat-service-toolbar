@@ -55,7 +55,7 @@ final class AppModel {
     let controlCredentials: ModelControlAuthorization
     private var inventoryGeneration: UInt64 = 0
 
-    func startModelAPI(path: URL = ModelAPISocket.defaultPath()) throws {
+    func startModelAPI(path: URL) throws {
         apiSocket = try ModelAPISocket(path: path) { [self] method, target, authorization in
             await modelResponse(method: method, target: target, authorization: authorization)
         }
@@ -74,34 +74,32 @@ final class AppModel {
                 start: { await self.model($0).requestAPIStart(stillAuthorized: $1) },
                 stop: { self.model($0).requestAPIStop(expected: $1) })
         }
+        let route = ModelAPI.discoveryRoute(method: method, target: target, phase: phase)
+        if case .rejected(let response) = route { return response }
         var qualified: Set<Service> = []
-        if method == "GET", phase == .ready {
-            await refreshUsage()
-            if phase == .ready, let path = URLComponents(string: target)?.percentEncodedPath {
-                func installedCandidates() -> Set<Service> {
-                    Set(services.filter {
-                        $0.isInstalled && (path == "/v1/models" || path == "/v1/models/\($0.service.rawValue)")
-                    }.map(\.service))
+        await refreshUsage()
+        if phase == .ready {
+            func installedCandidates() -> Set<Service> {
+                route.qualificationCandidates(states: observationStates)
+            }
+            let candidates = installedCandidates()
+            let installation = states.filter { candidates.contains($0.key) }
+            if !candidates.isEmpty {
+                let generation = inventoryGeneration
+                if let qualificationProbe {
+                    qualified = await qualificationProbe(candidates)
+                } else if let manager {
+                    qualified = await manager.qualifiedAPIStarts(for: candidates)
                 }
-                let candidates = installedCandidates()
-                let installation = states.filter { candidates.contains($0.key) }
-                if !candidates.isEmpty {
-                    let generation = inventoryGeneration
-                    if let qualificationProbe {
-                        qualified = await qualificationProbe(candidates)
-                    } else if let manager {
-                        qualified = await manager.qualifiedAPIStarts(for: candidates)
-                    }
-                    if phase == .ready,
-                        generation != inventoryGeneration || candidates != installedCandidates()
-                        || installation != states.filter({ candidates.contains($0.key) })
-                    {
-                        return .error(503, "generation_changed")
-                    }
+                if phase == .ready,
+                    generation != inventoryGeneration || candidates != installedCandidates()
+                    || installation != states.filter({ candidates.contains($0.key) })
+                {
+                    return .error(503, "generation_changed")
                 }
             }
         }
-        return ModelAPI.respond(method: method, target: target, phase: phase, states: observationStates, usage: currentUsage(),
+        return ModelAPI.respond(route: route, phase: phase, states: observationStates, usage: currentUsage(),
                                 qualifiedStarts: qualified)
     }
 

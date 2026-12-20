@@ -5,6 +5,11 @@ import Foundation
 public final class ModelAPISocket: Sendable {
     private static let runtimeDirectoryName = ".pipecat-service-toolbar"
 
+    public static func launchPath(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        if let suite = environment[PreferencesDomain.suiteVariable], !suite.isEmpty { return nil }
+        return defaultPath()
+    }
+
     public static func defaultPath(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         home.appending(path: runtimeDirectoryName).appending(path: "api/v1.sock")
     }

@@ -85,6 +85,31 @@ struct PanelUsageIntegrationTests {
         await app.shutdownAll()
     }
 
+    @Test func malformedDiscoveryNeverQualifies() async throws {
+        let files = try DiscoveryFixture()
+        defer { try? files.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppModel(paths: .standard(supportOverride: files.root), prober: NoExternalListeners(),
+            preferences: defaults, qualificationProbe: { _ in
+                Issue.record("Invalid discovery request reached qualification")
+                return [.tone]
+            })
+        app.finishPreviewBootstrap()
+        var state = LifecycleState(info: Service.tone.info)
+        state.phase = .installed
+        state.environment = .ready(ServiceLifecycleTests.marker)
+        state.requested = true
+        app.model(.tone).driver.setPreviewState(state)
+        try app.startModelAPI(path: files.socket)
+        try await Task.detached { try files.python("""
+            for route in ["/v1/models?kind=invalid", "/v1/models/tone?connected=true", "/v1/models#bad"]:
+                assert request(route)[0] == 400
+            """) }.value
+        await app.shutdownAll()
+    }
+
     enum InstallationChange: CaseIterable { case none, refresh, install, remove, environmentRead }
     @Test(.timeLimit(.minutes(1)), arguments: InstallationChange.allCases)
     func discoveryRejectsChangedInstallationEpoch(change: InstallationChange) async throws {
