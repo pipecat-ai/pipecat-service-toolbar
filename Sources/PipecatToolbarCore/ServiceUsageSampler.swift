@@ -21,18 +21,46 @@ public final class ServiceUsageSampler {
     private var probes: [UUID: Task<[Int: ClientCount], Never>] = [:]
     private var closed = false
 
+    public convenience init(
+        instant: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.init(instant: instant, now: now, blockingProbe: { owners in
+            PortProbe.sample(owners: owners, appPid: ProcessInfo.processInfo.processIdentifier).inclusive
+        })
+    }
+
     public init(
         instant: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         now: @escaping @Sendable () -> Date = { Date() },
-        probe: @escaping @Sendable ([Int: Int32]) async -> [Int: ClientCount] = { owners in
-            await Task.detached(priority: .utility) {
-                PortProbe.sample(owners: owners, appPid: ProcessInfo.processInfo.processIdentifier).inclusive
-            }.value
-        }
+        probe: @escaping @Sendable ([Int: Int32]) async -> [Int: ClientCount]
     ) {
         self.instant = instant
         self.now = now
         self.probe = probe
+    }
+
+    package convenience init(
+        instant: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        now: @escaping @Sendable () -> Date = { Date() },
+        blockingProbe: @escaping @Sendable ([Int: Int32]) -> [Int: ClientCount]
+    ) {
+        let workers = OperationQueue()
+        workers.maxConcurrentOperationCount = 2
+        workers.qualityOfService = .utility
+        self.init(instant: instant, now: now, probe: { owners in
+            let admitted = instant()
+            return await withCheckedContinuation { continuation in
+                workers.addOperation {
+                    // Leave time for the two-second probe before the observation expires.
+                    guard instant() - admitted <= .seconds(2) else {
+                        continuation.resume(returning: owners.mapValues { _ in .unknown })
+                        return
+                    }
+                    continuation.resume(returning: blockingProbe(owners))
+                }
+            }
+        })
     }
 
     public func setOwners(_ owners: [Int: Int32]) {

@@ -48,6 +48,84 @@ import Testing
         }
     }
 
+    private final class BlockingProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var active = 0
+        private var peak = 0
+        private var taskCount = 0
+        private var calls = 0
+        let entered = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+
+        func run(_ owners: [Int: Int32]) -> [Int: ClientCount] {
+            lock.withLock {
+                active += 1
+                calls += 1
+                peak = max(peak, active)
+                if withUnsafeCurrentTask(body: { $0 != nil }) { taskCount += 1 }
+            }
+            entered.continuation.yield()
+            _ = release.wait(timeout: .now() + 1)
+            lock.withLock { active -= 1 }
+            return owners.mapValues { _ in .known(0) }
+        }
+
+        var results: (Int, Int, Int) { lock.withLock { (peak, taskCount, calls) } }
+    }
+
+    @Test func blockingProbeWorkersAreBoundedAndDrainQueuedAdmissions() async {
+        let probe = BlockingProbe()
+        let sampler = ServiceUsageSampler(blockingProbe: probe.run)
+        sampler.setOwners([8011: 11])
+        let first = Task { await sampler.refresh() }
+        var entered = probe.entered.stream.makeAsyncIterator()
+        _ = await entered.next()
+        let fresh = (0..<5).map { index in
+            Task { await sampler.freshProbe([8012 + index: 12]) }
+        }
+        _ = await entered.next()
+        try? await Task.sleep(for: .milliseconds(50))
+        sampler.close()
+        #expect(await sampler.freshProbe([9000: 90]).isEmpty)
+        var drained = false
+        let shutdown = Task { await sampler.drain(); drained = true }
+        await Task.yield()
+        #expect(!drained)
+        for _ in 0..<6 { probe.release.signal() }
+        await shutdown.value
+        #expect(drained)
+        #expect(await first.value.counts.isEmpty)
+        for (index, task) in fresh.enumerated() {
+            #expect(await task.value == [8012 + index: .known(0)])
+        }
+        let (peak, taskCount, calls) = probe.results
+        #expect(peak == 2)
+        #expect(taskCount == 0)
+        #expect(calls == 6)
+    }
+
+    @Test func queuedProbePastAdmissionBudgetReturnsUnknownWithoutStartingWorker() async {
+        let clock = Clock()
+        let probe = BlockingProbe()
+        let sampler = ServiceUsageSampler(instant: { clock.instant }, blockingProbe: probe.run)
+        let first = Task { await sampler.freshProbe([8011: 11]) }
+        let second = Task { await sampler.freshProbe([8012: 12]) }
+        var entered = probe.entered.stream.makeAsyncIterator()
+        _ = await entered.next()
+        _ = await entered.next()
+        let pending = Task { await sampler.freshProbe([8013: 13]) }
+        try? await Task.sleep(for: .milliseconds(50))
+        clock.advance(2.1)
+        sampler.close()
+        probe.release.signal()
+        probe.release.signal()
+        await sampler.drain()
+        #expect(await first.value == [8011: .known(0)])
+        #expect(await second.value == [8012: .known(0)])
+        #expect(await pending.value == [8013: .unknown])
+        #expect(probe.results.2 == 2)
+    }
+
     @Test func readsJoinOneBatchAndUseProbeStartForRefreshAndExpiry() async {
         let clock = Clock()
         let probe = Probe()
