@@ -81,6 +81,7 @@ extension OfflineStartTests {
 
     enum InstallFixture: CaseIterable {
         case qualified, changedWheel, changedConstraints, override, repository, otherBackend, existing
+        case unavailablePython, unavailableVenv, unavailableBoth
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
@@ -102,12 +103,24 @@ extension OfflineStartTests {
         if fixture == .changedConstraints { try (Data(contentsOf: constraints) + Data([10])).write(to: constraints) }
         let uv = root.appending(path: "uv")
         let log = root.appending(path: "commands")
+        let failPython = fixture == .unavailablePython || fixture == .unavailableBoth
+        let failVenv = fixture == .unavailableVenv
+        let failBroad = fixture == .unavailableBoth
         try """
         #!/bin/sh
         echo "$@" >> '\(log.path)'
+        if [ "$1" = python ] && [ "$3" = 3.12.14 ] && [ "\(failPython ? 1 : 0)" = 1 ]; then exit 17; fi
+        if [ "$1" = python ] && [ "$3" = 3.12 ] && [ "\(failBroad ? 1 : 0)" = 1 ]; then exit 18; fi
         if [ "$1" = venv ]; then
             mkdir -p "$4/bin"
-            printf '#!/bin/sh\\necho %s\\n' "$3" > "$4/bin/python"
+            if [ "$3" = 3.12.14 ] && [ "\(failVenv ? 1 : 0)" = 1 ]; then
+                touch "$4/partial"
+                exit 17
+            fi
+            test ! -e "$4/partial" || exit 18
+            version="$3"
+            if [ "\(failPython ? 1 : 0)" = 1 ]; then version=3.12.14; fi
+            printf '#!/bin/sh\\necho %s\\n' "$version" > "$4/bin/python"
             chmod 755 "$4/bin/python"
         fi
         """.write(to: uv, atomically: true, encoding: .utf8)
@@ -116,14 +129,30 @@ extension OfflineStartTests {
         let source: Tools.Source = fixture == .override ? .override : fixture == .repository ? .repository : .bundle
         let tools = Tools(uv: uv, wheel: wheel, constraints: constraints, source: source)
         let manager = EnvironmentManager(paths: paths, tools: tools)
-        let qualified = try fixture == .qualified
+        let qualifiedInput = try [.qualified, .unavailablePython, .unavailableVenv, .unavailableBoth].contains(fixture)
             && SHA256.hash(data: Data(contentsOf: wheel)).map { String(format: "%02x", $0) }.joined() == "52be38c2732158e999d27f9d7c1770cad43f97bbf123bbeeab80ce4f5ce7fb2d"
             && SHA256.hash(data: Data(contentsOf: constraints)).map { String(format: "%02x", $0) }.joined() == "f684e8ce29c76c45e30a0c6082d01837de474158cf6d80f55852d1003c96fe88"
+        let qualified = qualifiedInput && !failPython && !failVenv
         if fixture == .existing {
             try fm.createDirectory(at: paths.python(service).deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.createSymbolicLink(at: paths.python(service), withDestinationURL: URL(filePath: "/usr/bin/true"))
             try EnvironmentMarker(service: service.rawValue, fingerprint: tools.wheelName, python: "3.12.0", createdAt: Date())
                 .write(paths.marker(service))
+        }
+        if failBroad {
+            do {
+                try await manager.install(service, mode: .packages).consume { _ in }
+                Issue.record("The fallback interpreter installation should fail")
+            } catch let error as InstallError {
+                #expect(error.stage == .python)
+            }
+            let commands = try String(contentsOf: log, encoding: .utf8).components(separatedBy: "\n")
+            #expect(commands.contains("python install 3.12.14") == qualifiedInput)
+            #expect(commands.contains("python install 3.12"))
+            #expect(!commands.contains { $0.hasPrefix("venv") })
+            #expect(!manager.isRequested(service))
+            #expect(manager.qualifiedAPIStartSpec(for: service, port: service.info.port) == nil)
+            return
         }
         try await manager.install(service, mode: .packages).consume { _ in }
         let commands = try String(contentsOf: log, encoding: .utf8).components(separatedBy: "\n")
@@ -133,6 +162,11 @@ extension OfflineStartTests {
             let selector = qualified ? "3.12.14" : "3.12"
             #expect(commands.contains("python install " + selector))
             #expect(commands.contains("venv --python " + selector + " " + paths.envDir(service).path))
+            if qualifiedInput && !qualified {
+                #expect(commands.contains("python install 3.12.14"))
+                #expect(commands.contains("venv --python 3.12.14 " + paths.envDir(service).path) == failVenv)
+                #expect(!fm.fileExists(atPath: paths.envDir(.tone).appending(path: ".offline-tone-v1").path))
+            }
         }
         #expect((manager.qualifiedAPIStartSpec(for: service, port: service.info.port) != nil) == qualified)
     }

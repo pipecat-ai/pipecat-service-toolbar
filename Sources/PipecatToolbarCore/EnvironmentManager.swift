@@ -477,30 +477,46 @@ public actor EnvironmentManager {
         var installsPackages = buildsEnvironment || mode == .packages
         if mode == .full, case .outdated = status { installsPackages = true }
 
-        let qualifyingTone = backend == .tone && buildsEnvironment && matchesToneQualification
+        var qualifyingTone = backend == .tone && buildsEnvironment && matchesToneQualification
         if buildsEnvironment {
-            let pythonSelector = qualifyingTone ? Self.qualifiedTonePython : Self.pythonVersion
-            emit(.stage(.python))
-            try await step(backend, .python, emit: emit) {
-                Subprocess(
-                    .init(
-                        executable: self.tools.uv,
-                        arguments: ["python", "install", pythonSelector], environment: env))
-            }
+            // Offline qualification is optional for an ordinary user installation.
+            while true {
+                let pythonSelector = qualifyingTone ? Self.qualifiedTonePython : Self.pythonVersion
+                emit(.stage(.python))
+                do {
+                    try await step(backend, .python, emit: emit) {
+                        Subprocess(
+                            .init(
+                                executable: self.tools.uv,
+                                arguments: ["python", "install", pythonSelector], environment: env))
+                    }
+                } catch let error as InstallError where qualifyingTone {
+                    emit(.log("\(error.message); retrying with Python \(Self.pythonVersion)."))
+                    qualifyingTone = false
+                    continue
+                }
 
-            emit(.stage(.environment))
-            // A half-built env from an interrupted install is never trusted.
-            do {
-                try discardEnvironment(backend)
-            } catch {
-                throw InstallError(stage: .environment, message: error.localizedDescription, logTail: [])
-            }
-            try await step(backend, .environment, emit: emit) {
-                Subprocess(
-                    .init(
-                        executable: self.tools.uv,
-                        arguments: ["venv", "--python", pythonSelector, envDir.path],
-                        environment: env))
+                emit(.stage(.environment))
+                // A half-built env from an interrupted install is never trusted.
+                do {
+                    try discardEnvironment(backend)
+                } catch {
+                    throw InstallError(stage: .environment, message: error.localizedDescription, logTail: [])
+                }
+                do {
+                    try await step(backend, .environment, emit: emit) {
+                        Subprocess(
+                            .init(
+                                executable: self.tools.uv,
+                                arguments: ["venv", "--python", pythonSelector, envDir.path],
+                                environment: env))
+                    }
+                } catch let error as InstallError where qualifyingTone {
+                    emit(.log("\(error.message); retrying with Python \(Self.pythonVersion)."))
+                    qualifyingTone = false
+                    continue
+                }
+                break
             }
             // A new environment records its variants from the start, so it never
             // falls back to the pre-variant marker: until the commit point below
