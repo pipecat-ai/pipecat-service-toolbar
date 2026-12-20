@@ -998,6 +998,12 @@ public enum ServiceLifecycle {
                 s.probeAfterBind = true
                 return effects + [probeExternal(&s)]
             }
+            if apiStarted && error.code == SupervisedErrorCode.addressInUse.rawValue {
+                var failure = ServiceFailure.portBusy(port: s.port, owner: PortProbe.Owner(), displayName: s.displayName)
+                failure.logTail = logTail
+                s.phase = .failed(failure)
+                return effects
+            }
             let title = error.code == SupervisedErrorCode.moduleNotFound.rawValue ? "Environment incomplete" : "Couldn't start"
             s.phase = .failed(
                 ServiceFailure(

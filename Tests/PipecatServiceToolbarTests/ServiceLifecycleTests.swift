@@ -765,6 +765,39 @@ import Testing
         #expect(missing.phase == .failed(ServiceFailure(kind: .startup(code: "ModuleNotFoundError"), title: "Environment incomplete", message: "m")))
     }
 
+    @Test(arguments: [true, false], [true, false])
+    func supervisedExitClassification(api: Bool, stopping: Bool) {
+        for code in ["EADDRINUSE", "ModuleNotFoundError", "EACCES", nil] {
+            var state = Self.state(.installed, server: nil)
+            let request: LifecycleEvent = api ? .apiStartRequested : .startRequested(appAvailable: true, managerAvailable: true, portFree: true)
+            #expect(ServiceLifecycle.reduce(&state, request) == [.launch(port: state.port)])
+            _ = ServiceLifecycle.reduce(&state, .launched(Self.current))
+            if let code {
+                _ = ServiceLifecycle.reduce(&state, .supervisedError(Self.current, SupervisedError(code: code, message: "error")))
+            }
+            if stopping { _ = ServiceLifecycle.reduce(&state, .stopRequested) }
+            let effects = ServiceLifecycle.reduce(&state, .exited(Self.current, status: 1, logTail: ["log"]))
+            #expect(!state.apiStarted && state.server == nil)
+            if stopping {
+                #expect(state.phase == .installed)
+            } else if code == "EADDRINUSE" && !api {
+                #expect(state.phase == .starting && state.probeAfterBind)
+                #expect(effects.last == .probeExternal(port: state.port, probe: state.epoch))
+            } else {
+                guard case .failed(let failure) = state.phase else { Issue.record("Expected failed"); continue }
+                if code == "EADDRINUSE" {
+                    guard case .portBusy = failure.kind else { Issue.record("Expected port conflict"); continue }
+                } else if let code {
+                    #expect(failure.kind == .startup(code: code))
+                } else {
+                    #expect(failure.kind == .crashed(status: 1))
+                }
+                #expect(failure.logTail == ["log"])
+                #expect(!state.probeAfterBind && state.probe == nil)
+            }
+        }
+    }
+
     /// The install's mode and first stage, and an outdated environment refreshed before start.
     @Test func installModesAndOutdatedStart() {
         #expect(ServiceLifecycle.installMode(environment: .missing, phase: .needsModel) == .full)
