@@ -79,6 +79,59 @@ extension OfflineStartTests {
         .deletingLastPathComponent().deletingLastPathComponent().appending(path: ".build/app-staging/wheels")
     nonisolated static let manifest = stagedWheels.appending(path: "MANIFEST")
 
+    enum InstallFixture: CaseIterable {
+        case qualified, changedWheel, changedConstraints, override, repository, otherBackend, existing
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
+        || FileManager.default.fileExists(atPath: manifest.path)), arguments: InstallFixture.allCases)
+    func freshInstallUsesQualifiedInterpreter(fixture: InstallFixture) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let paths = AppPaths(supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"))
+        let wheelName = try String(contentsOf: Self.manifest, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let wheel = root.appending(path: wheelName)
+        let constraints = root.appending(path: "constraints.txt")
+        try fm.copyItem(at: Self.stagedWheels.appending(path: wheelName), to: wheel)
+        try fm.copyItem(at: Self.stagedWheels.appending(path: "constraints.txt"), to: constraints)
+        if fixture == .changedWheel { try (Data(contentsOf: wheel) + Data([10])).write(to: wheel) }
+        if fixture == .changedConstraints { try (Data(contentsOf: constraints) + Data([10])).write(to: constraints) }
+        let uv = root.appending(path: "uv")
+        let log = root.appending(path: "commands")
+        try """
+        #!/bin/sh
+        echo "$@" >> '\(log.path)'
+        if [ "$1" = venv ]; then
+            mkdir -p "$4/bin"
+            printf '#!/bin/sh\\necho %s\\n' "$3" > "$4/bin/python"
+            chmod 755 "$4/bin/python"
+        fi
+        """.write(to: uv, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: uv.path)
+        let service: Service = fixture == .otherBackend ? .kokoro : .tone
+        let source: Tools.Source = fixture == .override ? .override : fixture == .repository ? .repository : .bundle
+        let tools = Tools(uv: uv, wheel: wheel, constraints: constraints, source: source)
+        let manager = EnvironmentManager(paths: paths, tools: tools)
+        if fixture == .existing {
+            try fm.createDirectory(at: paths.python(service).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: paths.python(service), withDestinationURL: URL(filePath: "/usr/bin/true"))
+            try EnvironmentMarker(service: service.rawValue, fingerprint: tools.wheelName, python: "3.12.0", createdAt: Date())
+                .write(paths.marker(service))
+        }
+        try await manager.install(service, mode: .packages).consume { _ in }
+        let commands = try String(contentsOf: log, encoding: .utf8).components(separatedBy: "\n")
+        if fixture == .existing {
+            #expect(!commands.contains { $0.hasPrefix("python install") || $0.hasPrefix("venv") })
+        } else {
+            let selector = fixture == .qualified ? "3.12.14" : "3.12"
+            #expect(commands.contains("python install " + selector))
+            #expect(commands.contains("venv --python " + selector + " " + paths.envDir(service).path))
+        }
+        #expect((manager.qualifiedAPIStartSpec(for: service, port: service.info.port) != nil) == (fixture == .qualified))
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
         || FileManager.default.fileExists(atPath: manifest.path)), arguments: [false, true], [false, true])
     func qualifiedSpecRequiresExactWheelConstraintsAndReceipt(moveWheel: Bool, moveConstraints: Bool) async throws {

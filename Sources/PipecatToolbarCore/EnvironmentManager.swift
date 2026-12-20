@@ -106,6 +106,7 @@ public struct ModelCacheStatus: Sendable, Equatable {
 /// user installed. Work on one family's venv is serialized.
 public actor EnvironmentManager {
     public static let pythonVersion = "3.12"
+    private static let qualifiedTonePython = "3.12.14"
 
     public let paths: AppPaths
     public let tools: Tools
@@ -161,7 +162,7 @@ public actor EnvironmentManager {
 
     public nonisolated func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? {
         guard service == .tone, isRequested(service), case .ready(let marker) = environmentStatus(service),
-            marker.python == "3.12.14", matchesToneQualification,
+            marker.python == Self.qualifiedTonePython, matchesToneQualification,
             let digest = Self.digest(paths.marker(service)),
             (try? String(contentsOf: toneReceipt, encoding: .utf8)) == digest,
             let args = serveArguments(for: service.info, port: port)
@@ -476,13 +477,15 @@ public actor EnvironmentManager {
         var installsPackages = buildsEnvironment || mode == .packages
         if mode == .full, case .outdated = status { installsPackages = true }
 
+        let qualifyingTone = backend == .tone && buildsEnvironment && matchesToneQualification
         if buildsEnvironment {
+            let pythonSelector = qualifyingTone ? Self.qualifiedTonePython : Self.pythonVersion
             emit(.stage(.python))
             try await step(backend, .python, emit: emit) {
                 Subprocess(
                     .init(
                         executable: self.tools.uv,
-                        arguments: ["python", "install", Self.pythonVersion], environment: env))
+                        arguments: ["python", "install", pythonSelector], environment: env))
             }
 
             emit(.stage(.environment))
@@ -496,7 +499,7 @@ public actor EnvironmentManager {
                 Subprocess(
                     .init(
                         executable: self.tools.uv,
-                        arguments: ["venv", "--python", Self.pythonVersion, envDir.path],
+                        arguments: ["venv", "--python", pythonSelector, envDir.path],
                         environment: env))
             }
             // A new environment records its variants from the start, so it never
@@ -507,9 +510,9 @@ public actor EnvironmentManager {
 
         if installsPackages {
             if backend == .tone, Self.exists(toneReceipt) { try FileManager.default.removeItem(at: toneReceipt) }
-            let qualifyingTone = backend == .tone && buildsEnvironment && matchesToneQualification
             try await installPackages(backend, env: env, emit: emit)
-            if qualifyingTone, matchesToneQualification, let digest = Self.digest(paths.marker(backend)) {
+            if qualifyingTone, matchesToneQualification,
+                EnvironmentMarker.read(paths.marker(backend))?.python == Self.qualifiedTonePython, let digest = Self.digest(paths.marker(backend)) {
                 try? digest.write(to: toneReceipt, atomically: true, encoding: .utf8)
             }
         }
