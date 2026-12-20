@@ -209,3 +209,10 @@ change stopped installation status without invalidating the completion; conflict
 lifecycle work clears it. Qualification fixture expectations depend
 on the staged pin digests; a future pin receives the ordinary interpreter selector
 and no receipt until independently qualified.
+
+2026-12-20 review follow-up. The observed listener must name the supervised
+direct child (or the in-process native server) and its configured port.
+Missing supervised PID defaults to the launched child PID. Repeated start of
+a running service takes a fresh sample through the shared usage sampler and
+rechecks the same owner and authorization before acknowledging readiness.
+An API-origin bind failure records a port conflict without external adoption.

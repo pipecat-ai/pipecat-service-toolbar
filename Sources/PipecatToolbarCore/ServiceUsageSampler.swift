@@ -76,7 +76,7 @@ public final class ServiceUsageSampler {
         return deadline < current ? deadline + .seconds(2) : deadline
     }
 
-    /// A stop needs an independent observation, but shutdown must still drain its child.
+    /// A control request needs an independent observation, but shutdown must still drain its child.
     public func freshProbe(_ owners: [Int: Int32]) async -> [Int: ClientCount] {
         guard !closed else { return [:] }
         let id = UUID()

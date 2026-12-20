@@ -187,6 +187,10 @@ extension ServiceModel: ServiceHost {
 
     func familyChanged() async { await app?.familyChanged(by: self) }
 
+    func probeOwnedListener(_ listener: ServiceRunningInfo) async -> ClientCount {
+        await app?.probeOwnedListener(listener) ?? .unknown
+    }
+
     func openTryIt(port: Int) {
         switch kind {
         case .tts: ttsTryIt = TryItSession(backend: service, port: port)

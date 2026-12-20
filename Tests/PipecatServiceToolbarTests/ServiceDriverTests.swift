@@ -190,6 +190,12 @@ import Testing
             let root = FileManager.default.temporaryDirectory.appending(path: "driver-tests-\(UUID().uuidString)")
             servicePaths = AppPaths(supportDir: root, cacheDir: root.appending(path: "cache"), logsDir: root.appending(path: "logs"))
         }
+        var ownedListenerCount: ClientCount = .known(0)
+        var ownedListenerHandler: (@MainActor () async -> ClientCount)?
+        func probeOwnedListener(_ listener: ServiceRunningInfo) async -> ClientCount {
+            if let ownedListenerHandler { return await ownedListenerHandler() }
+            return ownedListenerCount
+        }
         func familyChanged() async {}
         func openTryIt(port: Int) { tryIt.append("open \(port)") }
         func probeExternal(port: Int) async -> ExternalProbe.Outcome {
@@ -1083,7 +1089,7 @@ import Testing
     func startToRunning(_ driver: ServiceDriver, _ process: FakeProcess, port: Int = 8665) async {
         await driver.refresh()
         driver.userStart()
-        process.emit(#"{"event":"ready","port":\#(port),"rate":24000,"pid":77}"#)
+        process.emit(#"{"event":"ready","port":\#(port),"rate":24000,"pid":4242}"#)
         await until { driver.state.phase == .running }
     }
 
@@ -1624,6 +1630,66 @@ extension ServiceDriverTests {
         #expect(driver.state.phase == .installed)
     }
 
+    @Test(arguments: [ClientCount.known(0), .known(2), .unknown, .ownershipChanged])
+    func repeatedStartRequiresCurrentOwnedListener(count: ClientCount) async {
+        let process = FakeProcess()
+        let host = FakeHost()
+        let driver = makeDriver(process, host: host)
+        await startToRunning(driver, process)
+        host.ownedListenerCount = count
+        let expected: APIIntentResult = switch count {
+        case .known: .alreadySatisfied
+        default: .unavailable
+        }
+        #expect(await driver.requestAPIStart() == expected)
+        #expect(driver.state.phase == .running && process.stops == 0)
+        await driver.quit()
+    }
+
+    @Test(arguments: [true, false])
+    func repeatedStartRechecksAuthorizationAndOwnerAfterProbe(revoke: Bool) async {
+        let host = FakeHost()
+        let process = FakeProcess()
+        let driver = makeDriver(process, host: host)
+        await startToRunning(driver, process)
+        let gate = InstallGate()
+        let allowed = Flag()
+        allowed.value = true
+        host.ownedListenerHandler = {
+            await gate.wait()
+            return .known(0)
+        }
+        let request = Task { await driver.requestAPIStart(stillAuthorized: { allowed.value }) }
+        await until { gate.started }
+        if revoke {
+            allowed.value = false
+        } else {
+            driver.stop()
+        }
+        gate.open()
+        #expect(await request.value == (revoke ? .unavailable : .conflict))
+        await driver.quit()
+    }
+
+    @Test(arguments: [nil, Int32(4242), Int32(77)], [8665, 8666])
+    func observationRejectsUntrustedReadyPID(pid: Int32?, port: Int) async {
+        let process = FakeProcess()
+        let host = FakeHost()
+        let driver = makeDriver(process, host: host)
+        await driver.refresh()
+        driver.userStart()
+        let pidField = pid.map { ",\"pid\":\($0)" } ?? ""
+        process.emit("{\"event\":\"ready\",\"port\":\(port),\"rate\":24000" + pidField + "}")
+        await until { driver.state.phase == .running }
+        let verified = (pid == nil || pid == process.pid) && port == driver.info.port
+        #expect((ModelAPI.readyListener(driver.observationState) != nil) == verified)
+        #expect(await driver.requestAPIStart() == (verified ? .alreadySatisfied : .unavailable))
+        if !verified {
+            #expect(driver.requestAPIStop(expected: driver.state.server) == .conflict)
+        }
+        await driver.quit()
+    }
+
     @Test func observationDropsEndpointBeforeProcessExitDrainCompletes() async {
         let process = FakeProcess()
         let host = FakeHost()
@@ -1708,15 +1774,15 @@ extension ServiceDriverTests {
                 process.emit(#"{"event":"error","code":"EADDRINUSE","message":"busy"}"#)
                 process.exit(1)
                 await until { if case .failed = driver.state.phase { true } else { false } }
-                guard case .failed = driver.state.phase else { Issue.record("Expected bind failure"); return }
+                guard case .failed(let failure) = driver.state.phase, case .portBusy = failure.kind else { Issue.record("Expected port conflict"); return }
                 #expect(await driver.requestAPIStart() == .accepted)
-                retry.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":78}"#)
+                retry.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
                 await until { driver.state.phase == .running }
-                #expect(driver.state.running?.pid == 78 && launches.launches == 2)
+                #expect(driver.state.running?.pid == 4242 && launches.launches == 2)
                 retry.exit(0)
                 await until { driver.state.server == nil }
             } else {
-                process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+                process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
                 await until { driver.state.phase == .running }
                 #expect(await driver.requestAPIStart() == .alreadySatisfied)
                 #expect(wanted.current.isEmpty)

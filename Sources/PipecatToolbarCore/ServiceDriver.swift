@@ -60,6 +60,7 @@ public protocol ServiceHost: AnyObject {
     /// and the `EADDRINUSE` chain. A cancelled probe's outcome is not to be trusted
     /// (the driver drops it by tag).
     func probeExternal(port: Int) async -> ExternalProbe.Outcome
+    func probeOwnedListener(_ listener: ServiceRunningInfo) async -> ClientCount
     /// Stops Try it's audio (the server is going down).
     func detachTryIt()
     /// Drops the Try it session.
@@ -140,6 +141,9 @@ public final class ServiceDriver {
     @ObservationIgnored private var server: (any ServerProcess)?
     @ObservationIgnored private var nativeServer: (any NativeSpeechServer)?
     @ObservationIgnored private var logSink: LogSink?
+#if DEBUG
+    @ObservationIgnored private var previewState: LifecycleState?
+#endif
     @ObservationIgnored private var nextID = 0
     /// The output readers of each launched server, cancelled at its exit.
     @ObservationIgnored private var readers: [ServerID: [Task<Void, Never>]] = [:]
@@ -161,8 +165,23 @@ public final class ServiceDriver {
 
     /// A process can exit while its final supervised events drain, or a native listener can fail after readiness.
     public var observationState: LifecycleState {
+#if DEBUG
+        // Snapshot fixtures inject an entire observation without launching a real server.
+        if previewState == state { return state }
+#endif
         var observed = state
-        if server?.isRunning == false || nativeServer?.isListening == false { observed.running = nil }
+        if let running = observed.running, ServiceCounts.isOwned(state) {
+            let trustedPID: Int32?
+            if state.server != nil, let server, server.isRunning {
+                trustedPID = server.pid
+            } else if state.native != nil, nativeServer?.isListening == true {
+                trustedPID = ProcessInfo.processInfo.processIdentifier
+            } else {
+                trustedPID = nil
+            }
+            // A supervised ready event describes the direct child, not an independently owned listener.
+            if running.pid != trustedPID || running.port != info.port { observed.running = nil }
+        }
         return observed
     }
 
@@ -193,6 +212,9 @@ public final class ServiceDriver {
     /// one exception: `start(origin:)` records it, because it keys on the call's origin, which is
     /// not in the event stream.
     private func reduce(_ event: LifecycleEvent) -> [LifecycleEffect] {
+#if DEBUG
+        previewState = nil
+#endif
         let apiStarted = state.apiStarted
         let before = state.phase
         let effects = ServiceLifecycle.reduce(&state, event)
@@ -286,21 +308,30 @@ public final class ServiceDriver {
 
     public func stop() { dispatch(.stopRequested) }
 
-    private func ownedAPIStartResult() -> APIIntentResult? {
+    private func ownedAPIStartResult(stillAuthorized: () -> Bool) async -> APIIntentResult? {
         guard ServiceCounts.isOwned(state) else { return nil }
         switch state.phase {
         case .running, .starting:
             if state.server != nil, server?.isRunning != true { return .unavailable }
-            if state.phase == .running, nativeServer?.isListening == false { return .unavailable }
             if state.phase == .starting { return .accepted }
-            return state.running != nil ? .alreadySatisfied : .unavailable
+            guard let listener = ModelAPI.readyListener(observationState),
+                let owner = state.server ?? state.native, let host
+            else { return .unavailable }
+            let started = ContinuousClock.now
+            let count = await host.probeOwnedListener(listener)
+            guard stillAuthorized(), !quitting else { return .unavailable }
+            guard (state.server ?? state.native) == owner, state.phase == .running else { return .conflict }
+            guard ModelAPI.readyListener(observationState) == listener,
+                ContinuousClock.now - started <= .seconds(5), case .known = count
+            else { return .unavailable }
+            return .alreadySatisfied
         default: return nil
         }
     }
 
     public func requestAPIStart(stillAuthorized: () -> Bool = { true }) async -> APIIntentResult {
         guard stillAuthorized(), !quitting else { return .unavailable }
-        if let result = ownedAPIStartResult() { return result }
+        if let result = await ownedAPIStartResult(stillAuthorized: stillAuthorized) { return result }
         switch state.phase {
         case .installed, .failed:
             guard host?.servicePaths != nil, ServiceLifecycle.isCurrent(.apiStartRequested, in: state) else { return .conflict }
@@ -327,7 +358,7 @@ public final class ServiceDriver {
             if let result = pending.result {
                 guard result == .accepted || result == .alreadySatisfied else { return result }
                 guard let owner = pending.owner, (state.server ?? state.native) == owner else { return .conflict }
-                return ownedAPIStartResult() ?? .conflict
+                return await ownedAPIStartResult(stillAuthorized: stillAuthorized) ?? .conflict
             }
             guard state == pending.initial, host?.servicePaths != nil else { return .conflict }
             let result: APIIntentResult
@@ -337,7 +368,7 @@ public final class ServiceDriver {
                     defer { qualifiedLaunch = nil }
                     dispatch(.apiStartRequested)
                     pending.owner = state.server ?? state.native
-                    result = ownedAPIStartResult() ?? .unavailable
+                    result = await ownedAPIStartResult(stillAuthorized: stillAuthorized) ?? .unavailable
                 } else {
                     result = .conflict
                 }
@@ -787,6 +818,7 @@ public final class ServiceDriver {
 
     // MARK: - Previews
 
+#if DEBUG
     /// Puts the driver into a given state (the app's `--snapshot` renderer and tests).
     public func setPreviewState(
         _ state: LifecycleState, download: DownloadProgress? = nil, cache: ModelCacheStatus? = nil,
@@ -798,7 +830,9 @@ public final class ServiceDriver {
         self.log = log
         self.startDetail = startDetail
         self.installDetail = installDetail
+        previewState = self.state
     }
+#endif
 }
 
 extension LifecycleEffect {

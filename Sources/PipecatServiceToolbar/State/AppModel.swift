@@ -67,10 +67,7 @@ final class AppModel {
                 target: target, authorization: authorization, credentials: controlCredentials,
                 phase: { self.phase }, generation: { self.inventoryGeneration },
                 state: { self.model($0).driver.observationState },
-                probe: { listener in
-                    let counts = await self.sampler.freshProbe([listener.port: listener.pid])
-                    return counts[listener.port] ?? .unknown
-                },
+                probe: { await self.probeOwnedListener($0) },
                 start: { await self.model($0).requestAPIStart(stillAuthorized: $1) },
                 stop: { self.model($0).requestAPIStop(expected: $1) })
         }
@@ -101,6 +98,11 @@ final class AppModel {
         }
         return ModelAPI.respond(route: route, phase: phase, states: observationStates, usage: currentUsage(),
                                 qualifiedStarts: qualified)
+    }
+
+    func probeOwnedListener(_ listener: ServiceRunningInfo) async -> ClientCount {
+        let counts = await sampler.freshProbe([listener.port: listener.pid])
+        return counts[listener.port] ?? .unknown
     }
 
     private func syncListeners() {

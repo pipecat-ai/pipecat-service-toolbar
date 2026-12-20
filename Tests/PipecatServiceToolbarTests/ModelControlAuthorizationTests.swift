@@ -82,7 +82,7 @@ struct ModelControlAuthorizationTests {
                 phase: { self.phase }, generation: { self.generation },
                 state: { service in
                     self.stateReads += 1
-                    return service == .tone ? self.replacement ?? self.driver.state : nil
+                    return service == .tone ? self.replacement ?? self.driver.observationState : nil
                 },
                 instant: { self.now }, probe: { running in
                     #expect(running.pid == self.driver.state.running?.pid)
@@ -130,6 +130,15 @@ struct ModelControlAuthorizationTests {
             for route in ["/v1/quit", target + "/install", target + "/remove", target + "/download", target + "/upgrade"]:
                 assert request(route, "POST", valid)[0] in (404,405)
             assert request(target+"/start?token=\(second.token)", "POST")[0] >= 400
+            for octet in list(range(32)) + [127]:
+                if octet == 9:
+                    continue
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as raw:
+                    raw.settimeout(5)
+                    raw.connect(path)
+                    prefix = ("POST " + target + "/start HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: " + valid["Authorization"] + "\\r\\nX-Ignored: value").encode()
+                    raw.sendall(prefix + bytes([octet]) + b"\\r\\n\\r\\n")
+                    assert raw.recv(1024).startswith(b"HTTP/1.1 400")
             row = request(target)[1]
             assert row["apiStartAvailable"] is True and row.get("apiStartDenialReason") is None
             assert "\(second.token)" not in json.dumps(row)
@@ -145,7 +154,7 @@ struct ModelControlAuthorizationTests {
             assert post("start") == 202
             assert post("stop") == 409
             """)
-        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
         await ServiceDriverTests().until { world.driver.state.phase == .running }
         try await python(setup + "\nassert post('start') == 200\nassert post('stop') == 202")
         await ServiceDriverTests().until { world.driver.state.phase == .installed }
@@ -162,7 +171,7 @@ struct ModelControlAuthorizationTests {
         let first = world.credentials.issue(name: "first")
         let second = world.credentials.issue(name: "second")
         #expect(await world.driver.requestAPIStart() == .accepted)
-        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
         let harness = ServiceDriverTests()
         await harness.until { world.driver.state.phase == .running }
 
@@ -230,7 +239,7 @@ struct ModelControlAuthorizationTests {
         let revoked = world.credentials.issue(name: "revoked")
         let valid = world.credentials.issue(name: "valid")
         #expect(await world.driver.requestAPIStart() == .accepted)
-        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
         let harness = ServiceDriverTests()
         await harness.until { world.driver.state.phase == .running }
         let gate = AsyncStream<Void>.makeStream()
@@ -375,7 +384,7 @@ struct ModelControlAuthorizationTests {
         world.credentials.enabled = true
         let client = world.credentials.issue(name: "test")
         #expect(await world.driver.requestAPIStart() == .accepted)
-        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
         await ServiceDriverTests().until { world.driver.state.phase == .running }
         world.count = count
         world.duringProbe = {
@@ -394,7 +403,7 @@ struct ModelControlAuthorizationTests {
         world.credentials.enabled = true
         let client = world.credentials.issue(name: "test")
         #expect(await world.driver.requestAPIStart() == .accepted)
-        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
         await ServiceDriverTests().until { world.driver.state.phase == .running }
         world.duringProbe = {
             world.driver.stop()
@@ -463,7 +472,7 @@ struct ModelControlAuthorizationTests {
         world.credentials.enabled = true
         let client = world.credentials.issue(name: "test")
         #expect(await world.driver.requestAPIStart() == .accepted)
-        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
         await ServiceDriverTests().until { world.driver.state.phase == .running }
         let owner = try #require(world.driver.state.server)
         world.duringProbe = {

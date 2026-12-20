@@ -104,8 +104,10 @@ and last-used choices intact. Qualification runs off the main actor. Start
 rechecks the client authorization, app generation, and service state before launch.
 Concurrent starts share the qualification check. Each client is authorized
 again before any launch. A stop during the pending start returns 409.
-If a process has already exited while its supervised events are draining,
-start returns a retryable HTTP 503.
+A repeated start of a running service verifies the listener with a fresh ownership
+observation. If the supervised child has exited, closed its listening socket,
+or reported a different process ID or port, start returns a retryable HTTP 503.
+An API launch that loses the port bind race reports `port_conflict` in discovery.
 Discovery returns HTTP 503 with `generation_changed` if installation candidates
 or their lifecycle state change during qualification. Retry to read the latest inventory.
 
