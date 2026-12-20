@@ -84,8 +84,8 @@ extension OfflineStartTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
-        || FileManager.default.fileExists(atPath: manifest.path)), arguments: InstallFixture.allCases)
-    func freshInstallUsesQualifiedInterpreter(fixture: InstallFixture) async throws {
+        || FileManager.default.fileExists(atPath: manifest.path)), arguments: InstallFixture.allCases, [false, true])
+    func freshInstallUsesQualifiedInterpreter(fixture: InstallFixture, movedStagedPin: Bool) async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
@@ -96,6 +96,8 @@ extension OfflineStartTests {
         let constraints = root.appending(path: "constraints.txt")
         try fm.copyItem(at: Self.stagedWheels.appending(path: wheelName), to: wheel)
         try fm.copyItem(at: Self.stagedWheels.appending(path: "constraints.txt"), to: constraints)
+        // Simulate a future staged release in this fixture only.
+        if movedStagedPin { try (Data(contentsOf: constraints) + Data([32])).write(to: constraints) }
         if fixture == .changedWheel { try (Data(contentsOf: wheel) + Data([10])).write(to: wheel) }
         if fixture == .changedConstraints { try (Data(contentsOf: constraints) + Data([10])).write(to: constraints) }
         let uv = root.appending(path: "uv")
@@ -114,6 +116,9 @@ extension OfflineStartTests {
         let source: Tools.Source = fixture == .override ? .override : fixture == .repository ? .repository : .bundle
         let tools = Tools(uv: uv, wheel: wheel, constraints: constraints, source: source)
         let manager = EnvironmentManager(paths: paths, tools: tools)
+        let qualified = try fixture == .qualified
+            && SHA256.hash(data: Data(contentsOf: wheel)).map { String(format: "%02x", $0) }.joined() == "52be38c2732158e999d27f9d7c1770cad43f97bbf123bbeeab80ce4f5ce7fb2d"
+            && SHA256.hash(data: Data(contentsOf: constraints)).map { String(format: "%02x", $0) }.joined() == "f684e8ce29c76c45e30a0c6082d01837de474158cf6d80f55852d1003c96fe88"
         if fixture == .existing {
             try fm.createDirectory(at: paths.python(service).deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.createSymbolicLink(at: paths.python(service), withDestinationURL: URL(filePath: "/usr/bin/true"))
@@ -125,11 +130,11 @@ extension OfflineStartTests {
         if fixture == .existing {
             #expect(!commands.contains { $0.hasPrefix("python install") || $0.hasPrefix("venv") })
         } else {
-            let selector = fixture == .qualified ? "3.12.14" : "3.12"
+            let selector = qualified ? "3.12.14" : "3.12"
             #expect(commands.contains("python install " + selector))
             #expect(commands.contains("venv --python " + selector + " " + paths.envDir(service).path))
         }
-        #expect((manager.qualifiedAPIStartSpec(for: service, port: service.info.port) != nil) == (fixture == .qualified))
+        #expect((manager.qualifiedAPIStartSpec(for: service, port: service.info.port) != nil) == qualified)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REQUIRE_TONE_QUALIFICATION_TEST"] == "1"
