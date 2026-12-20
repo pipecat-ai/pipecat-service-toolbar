@@ -127,7 +127,7 @@ public final class ModelAPISocket: Sendable {
                         result = .error(400, "bad_request")
                     }
                     DispatchQueue.global(qos: .utility).async {
-                        Self.reply(result, to: client)
+                        Self.reply(result, target: request?.1, to: client)
                         close(client)
                         slots.signal()
                     }
@@ -284,7 +284,7 @@ public final class ModelAPISocket: Sendable {
         return inet_pton(AF_INET6, String(addressText), &address) == 1
     }
 
-    private static func reply(_ result: ModelAPIResponse, to fd: Int32) {
+    private static func reply(_ result: ModelAPIResponse, target: String?, to fd: Int32) {
         var one: Int32 = 1
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         guard
@@ -294,8 +294,16 @@ public final class ModelAPISocket: Sendable {
                 fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout))) == 0
         else { return }
         let phrase = HTTPURLResponse.localizedString(forStatusCode: result.status)
+        let metadata: String
+        switch result.status {
+        case 401: metadata = "WWW-Authenticate: Bearer\r\n"
+        case 405:
+            let allowed = target.flatMap(ModelAPI.controlRoute) == nil ? "GET" : "POST"
+            metadata = "Allow: \(allowed)\r\n"
+        default: metadata = ""
+        }
         var bytes = Data(
-            "HTTP/1.1 \(result.status) \(phrase)\r\nContent-Type: application/json\r\nContent-Length: \(result.body.count)\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 \(result.status) \(phrase)\r\nContent-Type: application/json\r\nContent-Length: \(result.body.count)\r\nConnection: close\r\n\(metadata)\r\n"
                 .utf8)
         bytes.append(result.body)
         bytes.withUnsafeBytes { raw in

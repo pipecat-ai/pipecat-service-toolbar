@@ -25,9 +25,11 @@ ready service with fresh loopback listener ownership proof has a WebSocket endpo
 
 The count includes established idle connections and Try It. Stopped services
 have zero. An unknown count is null and does not match the connected filter.
-The UTC observation time marks probe start. Opening the menu or requesting
+The UTC observation time marks the start of the observation, including any queue wait. Opening the menu or requesting
 discovery refreshes observations aged two seconds or more. The open menu
-also refreshes every two seconds. Samples expire after five seconds. Brief
+also refreshes every two seconds. Samples expire after five seconds. Listener probes run on two
+bounded background workers. A queued observation waiting more than two seconds
+returns unknown. Brief
 connections between samples can go unseen. If the listener is missing, belongs to another PID, or cannot be verified by the shared probe, readiness is unavailable and the endpoint and connection count are null.
 
 Config defaults describe the catalog model ID (nullable), speech protocol version,
@@ -37,7 +39,8 @@ the observed model ID (nullable), port and sample rate.
 An empty inventory returns HTTP 200 with an empty array. Errors have a string
 `error` field. HTTP 503 distinguishes `bootstrap_pending`, `bootstrap_failed`,
 `resetting` and `shutting_down`. Unknown models and routes return 404.
-Unsupported methods return 405. Invalid requests and filters return 400.
+Unsupported methods return 405 with an `Allow` header (`POST` for exact control
+paths and `GET` otherwise). Invalid requests and filters return 400.
 
 ## Python example
 
@@ -84,7 +87,8 @@ if models:
 Enable **Model API Control** in the toolbar gear menu and issue a token for
 each client. Send it in the `Authorization: Bearer <token>` header on an
 empty POST to `/v1/models/{id}/start` or `/v1/models/{id}/stop`. Disabling
-control returns 403. An absent, invalid or revoked credential returns 401.
+control returns 403. An absent, invalid or revoked credential returns 401 with
+`WWW-Authenticate: Bearer`.
 
 The toolbar trusts your macOS user account. It stores the control switch and
 each client's token verifier in your toolbar preferences. Another app running

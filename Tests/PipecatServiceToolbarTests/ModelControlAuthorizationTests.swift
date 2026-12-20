@@ -73,11 +73,10 @@ struct ModelControlAuthorizationTests {
         }
 
         func respond(_ method: String, _ target: String, _ header: String?) async -> ModelAPIResponse {
-            if method == "GET" {
+            if method != "POST" {
                 return ModelAPI.respond(method: method, target: target, phase: phase, states: [.tone: driver.state],
                     usage: .init(generation: generation, observedAt: nil, counts: [:], owners: [:]), qualifiedStarts: [.tone])
             }
-            guard method == "POST" else { return .error(405, "method_not_allowed") }
             return await ModelAPI.control(target: target, authorization: header, credentials: credentials,
                 phase: { self.phase }, generation: { self.generation },
                 state: { service in
@@ -122,11 +121,34 @@ struct ModelControlAuthorizationTests {
             valid = {"Authorization": "Bearer \(second.token)"}
             def post(action, headers=valid):
                 return request(target + "/" + action, "POST", headers)[0]
+            def wire(route, method, headers=None):
+                client = Client("localhost")
+                try:
+                    client.request(method, route, headers=headers or {})
+                    response = client.getresponse()
+                    return response.status, response.getheader("Allow"), response.getheader("WWW-Authenticate"), json.load(response)
+                finally:
+                    client.close()
             """
         try await python(setup + """
 
+            for route, allow in [("/v1/models", "GET"), (target, "GET"), (target + "/config", "GET"),
+                                  (target + "/start", "POST"), (target + "/stop", "POST"),
+                                  ("/v1/unknown", "GET"), (target + "/start?invalid", "GET")]:
+                for method in ["PUT", "DELETE", "PATCH"]:
+                    assert wire(route, method) == (405, allow, None, {"error": "method_not_allowed"})
+            for route in [target + "/start", target + "/stop", "/v1/unknown"]:
+                assert wire(route, "POST") == (401, None, "Bearer", {"error": "unauthorized"})
+            for route in ["/v1/models", target, target + "/config"]:
+                assert wire(route, "GET")[:3] == (200, None, None)
+            assert wire("/v1/unknown", "GET")[:3] == (404, None, None)
+            assert wire(target + "/start", "GET")[:3] == (404, None, None)
+            assert wire("/v1/models", "POST", valid)[:3] == (404, None, None)
+            assert wire("/v1/models?connected=false", "GET")[:3] == (400, None, None)
+            assert wire("/v1/unknown", "POST", valid)[:3] == (404, None, None)
+
             for headers in [{}, {"Authorization":"Bearer invalid"}, {"Authorization":"Bearer \(first.token)"}]:
-                assert post("start", headers) == 401
+                assert wire(target + "/start", "POST", headers) == (401, None, "Bearer", {"error": "unauthorized"})
             for route in ["/v1/quit", target + "/install", target + "/remove", target + "/download", target + "/upgrade"]:
                 assert request(route, "POST", valid)[0] in (404,405)
             assert request(target+"/start?token=\(second.token)", "POST")[0] >= 400
@@ -138,19 +160,24 @@ struct ModelControlAuthorizationTests {
                     raw.connect(path)
                     prefix = ("POST " + target + "/start HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: " + valid["Authorization"] + "\\r\\nX-Ignored: value").encode()
                     raw.sendall(prefix + bytes([octet]) + b"\\r\\n\\r\\n")
-                    assert raw.recv(1024).startswith(b"HTTP/1.1 400")
+                    response = http.client.HTTPResponse(raw)
+                    response.begin()
+                    assert response.status == 400
+                    assert response.getheader("Allow") is None
+                    assert response.getheader("WWW-Authenticate") is None
+                    assert json.load(response) == {"error": "bad_request"}
             row = request(target)[1]
             assert row["apiStartAvailable"] is True and row.get("apiStartDenialReason") is None
             assert "\(second.token)" not in json.dumps(row)
             """)
         world.credentials.enabled = false
-        try await python(setup + "\nassert post('start') == 403")
+        try await python(setup + "\nassert wire(target + '/start', 'POST')[:3] == (403, None, None)")
         #expect(world.starts == 0 && world.stops == 0 && world.probes == 0)
         world.credentials.enabled = true
         try await python(setup + """
 
-            assert post("stop") == 200
-            assert post("start") == 202
+            assert wire(target + "/stop", "POST", valid)[:3] == (200, None, None)
+            assert wire(target + "/start", "POST", valid)[:3] == (202, None, None)
             assert post("start") == 202
             assert post("stop") == 409
             """)

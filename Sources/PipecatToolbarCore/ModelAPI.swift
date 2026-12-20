@@ -152,6 +152,14 @@ public enum ModelAPI {
         }
     }
 
+    package static func controlRoute(_ target: String) -> (service: Service, action: String)? {
+        let parts = target.components(separatedBy: "/")
+        guard parts.count == 5, parts.starts(with: ["", "v1", "models"]),
+            ["start", "stop"].contains(parts[4]), let service = Service(rawValue: parts[3])
+        else { return nil }
+        return (service, parts[4])
+    }
+
     @MainActor
     public static func control(
         target: String, authorization: String?, credentials: ModelControlAuthorization,
@@ -166,13 +174,11 @@ public enum ModelAPI {
             return phaseError(phase())
         }
         if let error = rejection() { return error }
-        let parts = target.components(separatedBy: "/")
-        guard parts.count == 5, parts.starts(with: ["", "v1", "models"]),
-            ["start", "stop"].contains(parts[4]), let service = Service(rawValue: parts[3]),
+        guard let (service, action) = controlRoute(target),
             let initial = state(service), initial.isInstalled, !initial.phase.isExternal
         else { return .error(404, "not_found") }
         let owner = initial.server ?? initial.native
-        if parts[4] == "start" {
+        if action == "start" {
             if let pending = credentials.checkingStops[service], pending.owner == owner, pending.generation == generation() {
                 return .error(409, "transition_conflict")
             }
