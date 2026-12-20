@@ -225,3 +225,9 @@ qualification or sampling. Unmatched POST retains control authorization and
 readiness precedence, and malformed discovery retains its GET phase gate.
 Stop admission checks the driver's start reservation before any usage probe,
 as well as the existing dispatch guard.
+
+2026-12-20 targeted closure follow-up. Ordinary fresh Tone installs retry the
+standard Python 3.12 selector if provisioning the exact qualified interpreter
+fails. The fallback earns no offline qualification receipt. Joined stop callers
+acknowledge an explicitly completed stop for the same owner after revalidation.
+HEAD responses preserve status and method metadata without response content.

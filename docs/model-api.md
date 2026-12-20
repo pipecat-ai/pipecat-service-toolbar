@@ -43,6 +43,7 @@ Unsupported methods on known paths return 405 with an `Allow` header (`POST` for
 paths and `GET` for discovery paths), before checking credentials or app readiness.
 An unmatched POST checks control authorization and app readiness before returning 404.
 Other unsupported methods on unmatched paths return 405 with `Allow: GET`.
+HEAD responses include the applicable status and headers without JSON content.
 Invalid GET requests and filters return 400 once the inventory is ready.
 
 ## Python example
@@ -104,6 +105,8 @@ offline qualification can launch through the API. The toolbar writes the
 qualification receipt when it builds a fresh Tone environment from the
 qualified bundled wheel and constraints with Python 3.12.14. Existing Tone
 environments can lack this receipt even when their packages are current.
+If provisioning the qualified interpreter fails, Get retries with the ordinary
+Python 3.12 selector and completes the installation without an API-start receipt.
 If the receipt is missing, use **Delete Model…** and **Get** in the toolbar
 to rebuild the Tone environment with the qualified bundle. API starts never
 install packages or download weights. Control leaves the user's restore selections
@@ -126,7 +129,8 @@ shutdown, return 202 with `{"status":"accepted"}`. Poll the model
 detail to observe completion. After rechecking authorization, app generation and
 the same owner, a concurrent Stop acknowledges a service already stopping with 202
 or an explicit Stop completed for that owner with 200, even if its earlier usage
-sample is busy, unknown or expired. Opposing transitions return 409. Stop checks
+sample is busy, unknown or expired. Joined callers also receive 200 if shutdown
+completes before they resume. Opposing transitions return 409. Stop checks
 the loopback listening socket's ownership and its established connections, including Try It, independently
 of discovery. Positive usage or replaced ownership returns 409. Unknown usage or a probe begun more
 than five seconds ago returns 503 and can be retried. Elapsed time includes system sleep. A client can still connect between the check
