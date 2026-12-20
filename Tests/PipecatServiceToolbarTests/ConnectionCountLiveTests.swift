@@ -108,6 +108,7 @@ struct ConnectionCountLiveTests {
         let server = STTWebSocketServer(identity: .init(name: "fake", model: nil)) { _, _ in "" }
         let port = try await server.start(port: 0)
         defer { server.stop() }
+        #expect(server.isListening)
         let inside = STTClient(port: port)
         _ = try await inside.connect()
         let outside = try NCClient(port: port)
@@ -131,6 +132,44 @@ struct ConnectionCountLiveTests {
         await expectCounts(inclusive: 1, quit: 0)
         await inside.close()
         await expectCounts(inclusive: 0, quit: 0)
+        server.stop()
+        #expect(!server.isListening)
+        await Self.settle()
+        let stopped = PortProbe.sample(owners: [port: Self.appPid], appPid: Self.appPid)
+        #expect(stopped.inclusive[port] == .unknown)
+        #expect(stopped.quitAdjusted[port] == .known(0))
+    }
+
+    @Test func subprocessLosesListenerBeforeExitAndReplacementIsDetected() async throws {
+        let python = Self.repoRoot.appending(path: ".venv/bin/python")
+        let script = """
+            import socket, sys
+            sock = socket.socket()
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            print(sock.getsockname()[1], flush=True)
+            sys.stdin.read()
+            sock.close()
+            print("closed", flush=True)
+            import time
+            time.sleep(30)
+            """
+        let child = Subprocess(.init(executable: python, arguments: ["-c", script],
+            environment: ProcessEnvironment.base(), holdStdin: true))
+        try child.run()
+        defer { child.kill() }
+        var lines = child.stdout.makeAsyncIterator()
+        let port = try #require(Int(await lines.next() ?? ""))
+        #expect(PortProbe.sample(owners: [port: child.pid], appPid: Self.appPid).inclusive[port] == .known(0))
+        child.closeStdin()
+        #expect(await lines.next() == "closed")
+        #expect(child.isRunning)
+        #expect(PortProbe.sample(owners: [port: child.pid], appPid: Self.appPid).inclusive[port] == .unknown)
+        let replacement = STTWebSocketServer(identity: .init(name: "replacement", model: nil)) { _, _ in "" }
+        _ = try await replacement.start(port: port)
+        defer { replacement.stop() }
+        #expect(PortProbe.sample(owners: [port: child.pid], appPid: Self.appPid).inclusive[port] == .ownershipChanged)
+        #expect(PortProbe.sample(owners: [port: Self.appPid], appPid: Self.appPid).inclusive[port] == .known(0))
     }
 
     /// A tone TTS server (a subprocess, like the app's) over loopback with one outside client.

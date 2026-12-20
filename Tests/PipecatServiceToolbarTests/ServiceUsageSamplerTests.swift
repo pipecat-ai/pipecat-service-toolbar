@@ -123,6 +123,15 @@ import Testing
         #expect(sampler.snapshot().counts[8011] == .unknown)
     }
 
+    @Test func foreignListenerIsUnknownForDiscoveryAndConflictForFreshStop() async {
+        let sampler = ServiceUsageSampler(probe: { _ in [8011: .ownershipChanged] })
+        sampler.setOwners([8011: 11])
+        let sample = await sampler.refresh()
+        #expect(sample.counts == [8011: .unknown])
+        #expect(sample.owners == [8011: 11])
+        #expect(await sampler.freshProbe([8011: 11]) == [8011: .ownershipChanged])
+    }
+
     @Test func closeDrainsInvalidatedAndFreshProbesAndRejectsNewWork() async {
         let probe = Probe()
         let sampler = ServiceUsageSampler(probe: { await probe.run(Array($0.keys)) })

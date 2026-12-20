@@ -197,6 +197,39 @@ struct PanelUsageIntegrationTests {
         try await request?.value
     }
 
+    @Test(.timeLimit(.minutes(1))) func ambiguousPortDoesNotTransferUsageBetweenServices() async throws {
+        let files = try DiscoveryFixture()
+        defer { try? files.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sampler = ServiceUsageSampler(probe: { owners in
+            Dictionary(uniqueKeysWithValues: owners.keys.map { ($0, .known(0)) })
+        })
+        let app = AppModel(paths: .standard(supportOverride: files.root), prober: NoExternalListeners(),
+            preferences: defaults, sampler: sampler)
+        app.finishPreviewBootstrap()
+        for (service, pid) in [(Service.tone, Int32(42)), (.kokoro, 99)] {
+            var state = LifecycleState(info: service.info)
+            state.phase = .running
+            state.server = ServerID(1)
+            state.requested = true
+            state.running = .init(pid: pid, port: 19011, rate: 24000, model: nil, since: Date())
+            app.model(service).driver.setPreviewState(state)
+        }
+        try app.startModelAPI(path: files.socket)
+        try await Task.detached { try files.python("""
+            status, body = request('/v1/models')
+            assert status == 200
+            rows = {row['id']: row for row in body['models']}
+            assert all(rows[k]['endpoint'] is None and rows[k]['connectionCount'] is None for k in ('tone', 'kokoro'))
+            """) }.value
+        #expect(sampler.snapshot().owners.isEmpty)
+        #expect(app.connectionLabel(app.model(.tone)) == "Connections unknown")
+        #expect(app.connectionLabel(app.model(.kokoro)) == "Connections unknown")
+        await app.shutdownAll()
+    }
+
     @Test(.timeLimit(.minutes(1))) func sampleExpiryInvalidatesObservedConnectionLabelWithoutAnotherProbe() async throws {
         let directory = try DiscoveryFixture()
         defer { try? directory.remove() }

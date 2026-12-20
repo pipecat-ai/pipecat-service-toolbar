@@ -1357,6 +1357,7 @@ import Testing
 
     /// A native Apple Speech server stub: binds at once, or never (nil from `makeNativeServer`).
     final class StubNative: NativeSpeechServer, @unchecked Sendable {
+        var isListening = true
         var onLog: (@Sendable (String) -> Void)?
         func start(port: Int) async throws -> Int { port }
         func stop() {}
@@ -1604,6 +1605,23 @@ extension ServiceDriverTests {
         await until { driver.state.server == nil }
         #expect(driver.requestAPIStop(expected: nil) == .alreadySatisfied)
         #expect(driver.requestAPIStop(expected: owner) == .conflict)
+    }
+
+    @Test func observationDropsEndpointWhenNativeListenerFailsAfterReady() async {
+        let native = StubNative()
+        let host = FakeHost(environment: CachedEnvironment())
+        let driver = recordingDriver(MemoryLastUsedStore(), host: host, service: .appleSpeech) {
+            $0.appleSpeechPhase = { .installed }
+            $0.makeNativeServer = { native }
+        }
+        await driver.refresh()
+        driver.userStart()
+        await until { driver.state.phase == .running }
+        #expect(ModelAPI.readyListener(driver.observationState) != nil)
+        native.isListening = false
+        #expect(ModelAPI.readyListener(driver.observationState) == nil)
+        driver.stop()
+        #expect(driver.state.phase == .installed)
     }
 
     @Test func observationDropsEndpointBeforeProcessExitDrainCompletes() async {

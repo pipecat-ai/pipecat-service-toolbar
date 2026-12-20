@@ -18,7 +18,7 @@ Permission denied indicates an access problem.
 
 Model objects contain `id` (catalog variant), `kind` (tts/stt), `installed`,
 `state`, `endpoint`, `connectionCount` and `observedAt`. Only an owned
-ready service has a WebSocket endpoint. States include `ready`, `stopped`,
+ready service with fresh loopback listener ownership proof has a WebSocket endpoint. States include `ready`, `stopped`,
 `starting`, `stopping`, `needs_model`, `installing`, `removing`, `failed`,
 `port_conflict` and `unavailable`. Combine `kind`, `state`, and
 `connected=true` query parameters on the list route.
@@ -28,7 +28,7 @@ have zero. An unknown count is null and does not match the connected filter.
 The UTC observation time marks probe start. Opening the menu or requesting
 discovery refreshes observations aged two seconds or more. The open menu
 also refreshes every two seconds. Samples expire after five seconds. Brief
-connections between samples can go unseen.
+connections between samples can go unseen. If the listener is missing, belongs to another PID, or cannot be verified by the shared probe, readiness is unavailable and the endpoint and connection count are null.
 
 Config defaults describe the catalog model ID (nullable), speech protocol version,
 streaming capability, configured port and PCM audio format. Runtime fields give
@@ -114,8 +114,8 @@ Repeating an intent whose requested state already holds returns HTTP 200 with
 with `{"error":"start_unqualified","reason":"…"}`, where `reason` explains the denial.
 Apple Speech stops synchronously and returns HTTP 200 with `{"status":"completed"}`. Transitions still in progress, including subprocess
 shutdown, return 202 with `{"status":"accepted"}`. Poll the model
-detail to observe completion. Opposing transitions return 409. Stop checks
-the owned listener's established connections, including Try It, independently
+detail to observe completion. A concurrent toolbar Stop that finishes for the observed owner returns 200. Opposing transitions return 409. Stop checks
+the loopback listening socket's ownership and its established connections, including Try It, independently
 of discovery. Positive usage or replaced ownership returns 409. Unknown usage or a probe begun more
 than five seconds ago returns 503 and can be retried. Elapsed time includes system sleep. A client can still connect between the check
 and termination. Python services refresh their installation state after a stop

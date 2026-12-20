@@ -196,3 +196,16 @@ sequence returns the service ID, endpoint and observed connection count, with
 capability fields. Clients construct the config route as `/v1/models/{id}/config`
 from that ID, as in the Python example in the [model API guide](../model-api.md).
 No config link field is part of the response schema.
+
+
+**2026-12-20 — listener and stop verification.** Include listening sockets in the
+shared established-connection probe. A known usage count and advertised endpoint
+require a fresh exact loopback listener owned by the sampled PID; the quit-adjusted
+view continues to count only established sockets. Native listener liveness is checked
+before publication and stop dispatch. A completed explicit Stop records the stopped
+server ID while the installation remains stopped, so a concurrent API Stop can
+acknowledge it after authorization and generation checks. A metadata refresh may
+change stopped installation status without invalidating the completion; conflicting
+lifecycle work clears it. Qualification fixture expectations depend
+on the staged pin digests; a future pin receives the ordinary interpreter selector
+and no receipt until independently qualified.

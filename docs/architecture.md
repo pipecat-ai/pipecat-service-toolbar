@@ -369,7 +369,10 @@ no leading zero in an octet or port, and 1-4 hex digits a group. Any other line 
 So does an `f` without its `n`, or an `n` without its `f`. So does a process with no file
 record. `ConnectionCount.clientCounts(lsofOutput:ports:appPid:)` turns no rows into an unknown
 count for every port (asks). Empty output is zero. Loopback
-tunnels count as clients. Half-open peers count until keepalive reaps them: about
+tunnels count as clients. Discovery and the Running panel use an independent shared
+background sample of LISTEN and ESTABLISHED rows, requiring the exact loopback
+listener PID for inclusive usage while counting established rows only. The API stop
+uses a fresh sample. See the [model API guide](model-api.md). Half-open peers count until keepalive reaps them: about
 140 s at the TTS server's keepalive defaults. The STT servers' keepalive is not verified
 here. External servers are not counted or stopped.
 

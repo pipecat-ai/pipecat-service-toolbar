@@ -9,7 +9,8 @@ extension DiscoveryFixture {
         counts: [Int: ClientCount] = [:]
     ) throws -> ModelAPISocket {
         let sample = ServiceUsageSnapshot(
-            generation: 1, observedAt: Date(timeIntervalSince1970: 0), counts: counts)
+            generation: 1, observedAt: Date(timeIntervalSince1970: 0), counts: counts,
+            owners: Dictionary(uniqueKeysWithValues: states.values.compactMap { $0.running.map { ($0.port, $0.pid) } }))
         return try ModelAPISocket(path: socket) { method, target in
             ModelAPI.respond(method: method, target: target, phase: phase, states: states, usage: sample)
         }
@@ -28,7 +29,7 @@ struct ModelAPITests {
         let states = Dictionary(uniqueKeysWithValues: Service.allCases.map {
             ($0, ServiceLifecycleTests.state(.installed, info: $0.info, server: nil))
         })
-        let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:])
+        let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:], owners: [:])
         let all = Set(Service.allCases)
         let cells: [(String, Int, Set<Service>)] = [
             ("/v1/models", 200, all), ("/v1/models?kind=tts", 200, all),
@@ -51,8 +52,29 @@ struct ModelAPITests {
         }
     }
 
+    @Test(arguments: [Service.appleSpeech, .tone], [ClientCount.known(0), .known(1), .unknown])
+    func endpointsRequireOwnedUsageProof(service: Service, count: ClientCount) throws {
+        for matchesOwner in [false, true] {
+            var state = ServiceLifecycleTests.state(.running, info: service.info, server: service == .tone ? ServerID(1) : nil)
+            if service == .appleSpeech { state.native = ServerID(1) }
+            state.running = .init(pid: 42, port: state.port, rate: 16000, model: "fixture", since: Date())
+            let usage = ServiceUsageSnapshot(generation: 1, observedAt: Date(), counts: [state.port: count],
+                owners: [state.port: matchesOwner ? 42 : 99])
+            let target = "/v1/models/\(service.rawValue)"
+            let response = ModelAPI.respond(method: "GET", target: target, phase: .ready, states: [service: state], usage: usage)
+            let config = ModelAPI.respond(method: "GET", target: target + "/config", phase: .ready, states: [service: state], usage: usage)
+            let row = try #require(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+            let configRow = try #require(JSONSerialization.jsonObject(with: config.body) as? [String: Any])
+            let proven = matchesOwner && count != .unknown
+            #expect((row["endpoint"] as? String != nil) == proven)
+            #expect((row["connectionCount"] as? Int != nil) == proven)
+            #expect((row["state"] as? String) == (proven ? "ready" : "unavailable"))
+            #expect((configRow["runtime"] as? [String: Any] != nil) == proven)
+        }
+    }
+
     @Test func discoveryContractMatrix() throws {
-        let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:])
+        let usage = ServiceUsageSnapshot(generation: 1, observedAt: nil, counts: [:], owners: [:])
         func response(_ target: String, _ states: [Service: LifecycleState] = [:]) -> ModelAPIResponse {
             ModelAPI.respond(method: "GET", target: target, phase: .ready, states: states, usage: usage)
         }
@@ -138,6 +160,7 @@ struct ModelAPITests {
             assert rows["kokoro"]["state"] == "port_conflict"
             assert all(rows[k].get("endpoint") is None for k in ["tone", "kokoro"])
             assert rows["moonshine"]["connectionCount"] is None
+            assert rows["moonshine"]["endpoint"] is None and rows["moonshine"]["state"] == "unavailable"
             for model in ["dia", "phonon", "missing"]:
                 for suffix in ["", "/config"]:
                     assert request("/v1/models/" + model + suffix)[0] == 404

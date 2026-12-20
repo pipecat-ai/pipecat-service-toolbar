@@ -57,6 +57,25 @@ import Testing
         #expect(truncated.quitAdjusted == unknown)
     }
 
+    @Test func listenerProofAndEstablishedUsageMatrix() {
+        let port = 19011
+        let owned = "p162\nf1\nn127.0.0.1:19011\n"
+        let foreign = "p999\nf2\nn127.0.0.1:19011\n"
+        let wildcard = "p162\nf1\nn*:19011\n"
+        let connection = "p162\nf3\nn127.0.0.1:19011->127.0.0.1:22000\n"
+        for (listener, zero) in [("", ClientCount.unknown), (owned, .known(0)), (foreign, .ownershipChanged), (wildcard, .unknown), (owned + foreign, .ownershipChanged), (owned + wildcard, .known(0))] {
+            for established in [false, true] {
+                let sample = ConnectionCount.sample(lsofOutput: listener + (established ? connection : ""),
+                    ports: [port], appPid: 205, owners: [port: 162], requireListener: true)
+                #expect(sample.inclusive[port] == (zero == .known(0) && established ? .known(1) : zero))
+                #expect(sample.quitAdjusted[port] == .known(established ? 1 : 0))
+            }
+        }
+        let malformed = ConnectionCount.sample(lsofOutput: owned + "p42\nf3\nninvalid\n",
+            ports: [port], appPid: 205, owners: [port: 162], requireListener: true)
+        #expect(malformed.inclusive[port] == .unknown && malformed.quitAdjusted[port] == .unknown)
+    }
+
     @Test func inclusiveUsageRequiresBothOwnedPIDAndLocalEndpoint() {
         let foreignRows = """
             p162

@@ -430,6 +430,8 @@ public struct LifecycleState: Equatable, Sendable {
     public fileprivate(set) var apiStarted = false
     /// Stop (or quit, or removal) asked the current server to exit.
     public var stopRequested = false
+    /// An explicit Stop completed for this owner; cleared when conflicting lifecycle work intervenes.
+    public var completedStop: ServerID?
     /// App quit began.
     public var shuttingDown = false
     /// The install in flight: the epoch it was started under.
@@ -714,6 +716,9 @@ public enum ServiceLifecycle {
             return []
         }
         if event.kind.keepsEpochWhenItOnlyCounts, before.phase.isExternal, s.phase.isExternal { s.epoch = before.epoch }
+        if ![ServicePhase.installed, .needsModel, .notInstalled].contains(s.phase) || s.hasLiveWork {
+            s.completedStop = nil
+        }
         if s.phase.isExternal != before.phase.isExternal || event.kind.changesExternalEpoch { s.externalEpoch += 1 }
         if s.phase != .starting || s.server != nil || s.native != nil { s.endStartProbe() }
         // First: the driver runs effects in order, so a cancel after a refresh
@@ -961,7 +966,7 @@ public enum ServiceLifecycle {
             s.supervisedError = SupervisedError(code: "Timeout", message: "The server did not become ready within 10 minutes.")
             return [.stopServer(id, wait: false)]
 
-        case .exited(_, let status, let logTail):
+        case .exited(let id, let status, let logTail):
             let apiStarted = s.apiStarted
             s.apiStarted = false
             // A requested exit only completes a Stop (`.stopping` -> `.installed`):
@@ -975,6 +980,7 @@ public enum ServiceLifecycle {
                 guard s.phase == .stopping else { return effects }
                 // A completed Stop ends live work: it re-reads (`dropsOrphanedRead(after:)`).
                 s.phase = .installed
+                s.completedStop = id
                 return effects + [read(&s)]
             }
             guard let error = s.supervisedError else {
@@ -1003,7 +1009,7 @@ public enum ServiceLifecycle {
             // A refresh after native stop could attach to a system asset download.
             s.reading = nil
             s.startAfterRead = false
-            if s.native == id { return stopNative(&s) }
+            if s.native == id { return stopNative(&s, completed: true) }
             s.stopRequested = true
             s.phase = .stopping
             return [.detachTryIt, .stopServer(id, wait: false)]
@@ -1011,7 +1017,7 @@ public enum ServiceLifecycle {
         case .stopRequested:
             // The native Stop completes at once: it re-reads (`dropsOrphanedRead(after:)`).
             // Quit's (`shutdownServers`) does not.
-            if s.native != nil { return stopNative(&s) + [read(&s)] }
+            if s.native != nil { return stopNative(&s, completed: true) + [read(&s)] }
             guard let id = s.server else {
                 // Cancel while the busy port is probed: drop the probe, re-read the phase.
                 guard s.probe != nil else { return [] }
@@ -1131,7 +1137,8 @@ public enum ServiceLifecycle {
         return [.openTryIt(port: port)]
     }
 
-    private static func stopNative(_ s: inout LifecycleState) -> [LifecycleEffect] {
+    private static func stopNative(_ s: inout LifecycleState, completed: Bool = false) -> [LifecycleEffect] {
+        s.completedStop = completed ? s.native : nil
         s.native = nil
         s.running = nil
         s.phase = .installed

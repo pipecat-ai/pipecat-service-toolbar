@@ -6,6 +6,8 @@
 public enum ClientCount: Equatable, Sendable {
     case known(Int)
     case unknown
+    /// The owned-usage probe found a conflicting listener. The quit view never emits this.
+    case ownershipChanged
 }
 
 public struct ConnectionCountSample: Sendable {
@@ -19,7 +21,7 @@ public struct ConnectionCountSample: Sendable {
 }
 
 /// Counts client connections per owned port from one `lsof -nP -iTCP -sTCP:ESTABLISHED -Fpn`
-/// output. Pure: `PortProbe.clientCounts` runs the command, this reads its output.
+/// output. The owned-usage variant also asks for LISTEN rows in the same batch. Pure: `PortProbe.clientCounts` runs the command, this reads its output.
 ///
 /// The rule (recorded lsof output, macOS 26): a loopback or LAN connection shows up as two rows.
 /// One is the server's (local port == service port), one the client's (peer == service port).
@@ -39,6 +41,7 @@ public struct ConnectionCountSample: Sendable {
 /// - No line is empty, and `\n` is the only terminator (a `\r` is a bad byte).
 /// - Lines are zero or more process records, each `p<pid>` then one or more file records.
 /// - A file record is `f<fd>` (lsof always adds it), then exactly one `n<local>-><peer>`.
+/// - With LISTEN enabled, a name may also be a single endpoint (including `*:port`).
 /// - `p` and `f` values are ASCII decimal, 1-10 digits, with no sign or leading zero.
 /// - A pid is 1 to Int32.max. An fd is 0 to Int32.max (lsof prints a socket's fd number).
 /// - A name has one `->` between two whole endpoints, each with a port of 1-65535.
@@ -190,6 +193,15 @@ enum ConnectionCount {
         return Row(pid: pid, local: String(local), peer: String(peer), localPort: localPort, peerPort: peerPort)
     }
 
+    private static func listenerRow(pid: Int32, name: Bytes) -> Row? {
+        let local = String(decoding: name, as: UTF8.self)
+        // lsof prints wildcard binds as *:port. They are counted as listeners but
+        // never prove ownership of the configured, explicit loopback endpoint.
+        let endpoint = local.hasPrefix("*:") ? "0.0.0.0:" + local.dropFirst(2) : local
+        guard let port = port(of: Substring(endpoint)) else { return nil }
+        return Row(pid: pid, local: local, peer: "", localPort: port, peerPort: 0)
+    }
+
     /// Where the walk is in the grammar: before any line (`start`), after a `p` (`process`: an `f`
     /// must follow), after an `f` (`file`: its `n` must follow), after an `n` (`named`: an `f` or a
     /// `p` may follow). Only `start` and `named` may end the output.
@@ -201,7 +213,7 @@ enum ConnectionCount {
     /// Also nil on: an `n` without its `f`, an `f` without its `n`, or a process with no file.
     /// Empty output is lsof's "nothing matched": no rows.
     /// lsof prints one record per fd, so a socket dup'd within a process is one row.
-    static func rows(_ output: String) -> [Row]? {
+    static func rows(_ output: String, includeListeners: Bool = false) -> [Row]? {
         let bytes = Bytes(output.utf8)
         if bytes.isEmpty { return [] }
         // Only `\n` ends a line, and it ends every line: a missing last one may be a cut record.
@@ -222,8 +234,9 @@ enum ConnectionCount {
                 guard isFD(rest) else { return nil }
                 position = .file
             case (.file, "n"):
-                guard let row = row(pid: pid, name: rest) else { return nil }
-                if seen.insert(row).inserted { rows.append(row) }
+                let socket = row(pid: pid, name: rest) ?? (includeListeners ? listenerRow(pid: pid, name: rest) : nil)
+                guard let socket else { return nil }
+                if seen.insert(socket).inserted { rows.append(socket) }
                 position = .named
             default:
                 return nil
@@ -238,15 +251,15 @@ enum ConnectionCount {
         sample(lsofOutput: output, ports: ports, appPid: appPid).quitAdjusted
     }
 
-    static func sample(lsofOutput output: String, ports: [Int], appPid: Int32, owners: [Int: Int32] = [:]) -> ConnectionCountSample {
-        guard let all = rows(output) else { return .unknown(ports: ports) }
+    static func sample(lsofOutput output: String, ports: [Int], appPid: Int32, owners: [Int: Int32] = [:], requireListener: Bool = false) -> ConnectionCountSample {
+        guard let all = rows(output, includeListeners: requireListener) else { return .unknown(ports: ports) }
         // A repeated port collapses to one entry: `uniqueKeysWithValues` would trap on it.
         var counts = Dictionary(ports.map { ($0, 0) }, uniquingKeysWith: { first, _ in first })
         // The app's own client sockets to an owned server, keyed by (its local, its peer) endpoint.
         var inclusive = counts
         let own = Set(
             all.filter { $0.pid == appPid && counts[$0.peerPort] != nil }.map { Endpoints(local: $0.local, peer: $0.peer) })
-        for row in all where counts[row.localPort] != nil {
+        for row in all where counts[row.localPort] != nil && row.peerPort != 0 {
             if owners[row.localPort] == row.pid, row.local == "\(ServiceCatalog.host):\(row.localPort)" {
                 inclusive[row.localPort, default: 0] += 1
             }
@@ -254,7 +267,20 @@ enum ConnectionCount {
             if own.contains(Endpoints(local: row.peer, peer: row.local)) { continue }
             counts[row.localPort, default: 0] += 1
         }
-        return ConnectionCountSample(inclusive: inclusive.mapValues(ClientCount.known), quitAdjusted: counts.mapValues(ClientCount.known))
+        var usage = inclusive.mapValues(ClientCount.known)
+        if requireListener {
+            for port in ports {
+                let listeners = all.filter { $0.peerPort == 0 && $0.localPort == port }
+                let endpoint = "\(ServiceCatalog.host):\(port)"
+                let exact = listeners.filter { $0.local == endpoint }
+                if exact.contains(where: { $0.pid != owners[port] }) {
+                    usage[port] = .ownershipChanged
+                } else if exact.isEmpty {
+                    usage[port] = .unknown
+                }
+            }
+        }
+        return ConnectionCountSample(inclusive: usage, quitAdjusted: counts.mapValues(ClientCount.known))
     }
 
     /// `.unknown` for every port in `ports`: the answer whenever no count can be trusted, from

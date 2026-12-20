@@ -4,6 +4,7 @@ public struct ServiceUsageSnapshot: Sendable {
     public let generation: UInt64
     public let observedAt: Date?
     public let counts: [Int: ClientCount]
+    public let owners: [Int: Int32]
 }
 
 @MainActor
@@ -56,7 +57,8 @@ public final class ServiceUsageSampler {
         let valid = started.map { instant() - $0 <= .seconds(5) } ?? false
         return ServiceUsageSnapshot(
             generation: generation, observedAt: observedAt,
-            counts: Dictionary(uniqueKeysWithValues: owners.keys.map { ($0, valid ? counts[$0] ?? .unknown : .unknown) }))
+            counts: Dictionary(uniqueKeysWithValues: owners.keys.map { ($0, valid ? counts[$0] ?? .unknown : .unknown) }),
+            owners: owners)
     }
 
     public func expiryDeadline() -> ContinuousClock.Instant? {
@@ -108,7 +110,7 @@ public final class ServiceUsageSampler {
                 guard generation == target else { return }
                 started = start
                 observedAt = date
-                counts = result
+                counts = result.mapValues { $0 == .ownershipChanged ? .unknown : $0 }
                 inFlight = nil
             }
             inFlight = task

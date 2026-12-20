@@ -95,13 +95,17 @@ public enum ModelAPI {
                 continue
             }
             let info = ServiceCatalog.info(for: service)
-            let running = readyListener(state)
+            let sampled = readyListener(state).flatMap { info in usage.owners[info.port] == info.pid ? info : nil }
+            let running = sampled.flatMap { info -> ServiceRunningInfo? in
+                guard case .known = usage.counts[info.port] else { return nil }
+                return info
+            }
             let status =
                 state.phase == .running && running == nil ? "unavailable" : runtimeState(state.phase).rawValue
             var count: Int? = !ServiceCounts.isOwned(state) && state.phase != .running && state.phase != .stopping ? 0 : nil
             if let running, case .known(let value) = usage.counts[running.port] { count = value }
             let endpoint = running.map { "ws://\(ServiceCatalog.host):\($0.port)/" }
-            let observedAt = running.flatMap { _ in usage.observedAt?.ISO8601Format() }
+            let observedAt = sampled.flatMap { _ in usage.observedAt?.ISO8601Format() }
             let row: [String: Any] = [
                 "id": service.rawValue, "kind": info.kind.rawValue, "installed": true,
                 "state": status, "connectionCount": count as Any, "observedAt": observedAt as Any,
@@ -213,9 +217,10 @@ public enum ModelAPI {
             guard let current = state(service) else { return .error(409, "ownership_changed") }
             let currentOwner = current.server ?? current.native
             if let result = pending.dispatched,
-                currentOwner == owner || (currentOwner == nil && current.phase == .installed) {
+                currentOwner == owner || (currentOwner == nil && current.completedStop == owner) {
                 return intentResponse(result)
             }
+            if currentOwner == nil, current.completedStop == owner { return intentResponse(.completed) }
             guard currentOwner == owner,
                 current.phase == .stopping || readyListener(current) == listener
             else { return .error(409, "ownership_changed") }
@@ -223,6 +228,7 @@ public enum ModelAPI {
             guard instant() - sample.started <= .seconds(5) else { return .error(503, "usage_unknown") }
             switch count {
             case .unknown: return .error(503, "usage_unknown")
+            case .ownershipChanged: return .error(409, "ownership_changed")
             case .known(let value) where value != 0: return .error(409, "model_busy")
             default: break
             }

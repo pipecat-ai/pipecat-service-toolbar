@@ -75,7 +75,7 @@ struct ModelControlAuthorizationTests {
         func respond(_ method: String, _ target: String, _ header: String?) async -> ModelAPIResponse {
             if method == "GET" {
                 return ModelAPI.respond(method: method, target: target, phase: phase, states: [.tone: driver.state],
-                    usage: .init(generation: generation, observedAt: nil, counts: [:]), qualifiedStarts: [.tone])
+                    usage: .init(generation: generation, observedAt: nil, counts: [:], owners: [:]), qualifiedStarts: [.tone])
             }
             guard method == "POST" else { return .error(405, "method_not_allowed") }
             return await ModelAPI.control(target: target, authorization: header, credentials: credentials,
@@ -205,6 +205,7 @@ struct ModelControlAuthorizationTests {
                 start: { _, _ in .conflict }, stop: { _, _ in
                     stops += 1
                     state.phase = .installed
+                    state.completedStop = state.native
                     state.native = nil
                     state.running = nil
                     return .completed
@@ -249,6 +250,7 @@ struct ModelControlAuthorizationTests {
         case .known(0): 202
         case .known: 409
         case .unknown: 503
+        case .ownershipChanged: 409
         }
         #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + valid.token).status == expected)
         #expect(world.probes == 2 && world.stops == (laterCount == .known(0) ? 1 : 0))
@@ -385,7 +387,74 @@ struct ModelControlAuthorizationTests {
         #expect(world.stops == 0)
     }
 
-    enum Change: CaseIterable { case busy, unknown, expired, replacement, revoked, disabled, resetting, shutdown, generation }
+    @Test func toolbarStopCompletesDuringProbe() async throws {
+        let world = World()
+        defer { world.cleanup() }
+        await world.driver.refresh()
+        world.credentials.enabled = true
+        let client = world.credentials.issue(name: "test")
+        #expect(await world.driver.requestAPIStart() == .accepted)
+        world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":77}"#)
+        await ServiceDriverTests().until { world.driver.state.phase == .running }
+        world.duringProbe = {
+            world.driver.stop()
+            await ServiceDriverTests().until { world.driver.state.phase == .installed }
+        }
+        #expect(await world.respond("POST", "/v1/models/tone/stop", "Bearer " + client.token).status == 200)
+        #expect(world.stops == 0)
+    }
+
+    enum CompletionChange: CaseIterable { case unchanged, cacheChanged, replacement, removed, revoked, generation, shutdown }
+    @Test(arguments: [Service.appleSpeech, .tone], CompletionChange.allCases)
+    func completedStopIsBoundToOwnerAndAuthorization(service: Service, change: CompletionChange) async {
+        let world = World()
+        defer { world.cleanup() }
+        world.credentials.enabled = true
+        let client = world.credentials.issue(name: "test")
+        let owner = ServerID(1)
+        var state = ServiceLifecycleTests.state(.running, info: service.info, server: service == .tone ? owner : nil)
+        if service == .appleSpeech { state.native = owner }
+        state.running = .init(pid: 42, port: state.port, rate: 16000, model: nil, since: Date())
+        var appGeneration: UInt64 = 0
+        var appPhase = AppPhase.ready
+        let response = await ModelAPI.control(target: "/v1/models/\(service.rawValue)/stop",
+            authorization: "Bearer " + client.token, credentials: world.credentials,
+            phase: { appPhase }, generation: { appGeneration }, state: { _ in state },
+            probe: { _ in
+                _ = ServiceLifecycle.reduce(&state, .stopRequested)
+                if service == .tone { _ = ServiceLifecycle.reduce(&state, .exited(owner, status: 0, logTail: [])) }
+                #expect(state.completedStop == owner)
+                switch change {
+                case .unchanged: break
+                case .cacheChanged:
+                    _ = ServiceLifecycle.reduce(&state, .refreshed(.needsModel, epoch: state.epoch))
+                case .replacement:
+                    let replacement = ServerID(2)
+                    _ = ServiceLifecycle.reduce(&state, service == .tone ? .launched(replacement) : .nativeLaunched(replacement))
+                    _ = ServiceLifecycle.reduce(&state, .stopRequested)
+                    if service == .tone { _ = ServiceLifecycle.reduce(&state, .exited(replacement, status: 0, logTail: [])) }
+                case .removed:
+                    _ = ServiceLifecycle.reduce(&state, .removeRequested(deleteModel: false, managerAvailable: true))
+                case .revoked: world.credentials.revoke(client.id)
+                case .generation: appGeneration += 1
+                case .shutdown: appPhase = .shuttingDown
+                }
+                return .unknown
+            }, start: { _, _ in .conflict }, stop: { _, _ in
+                Issue.record("completed Stop dispatched again")
+                return .conflict
+            })
+        let expected = switch change {
+        case .unchanged, .cacheChanged: 200
+        case .replacement: 409
+        case .removed: service == .appleSpeech ? 200 : 409
+        case .revoked: 401
+        case .generation, .shutdown: 503
+        }
+        #expect(response.status == expected)
+    }
+
+    enum Change: CaseIterable { case busy, unknown, expired, replacement, foreignListener, revoked, disabled, resetting, shutdown, generation }
     @Test(arguments: Change.allCases)
     func deniedStopPreservesOwner(change: Change) async throws {
         let world = World()
@@ -402,6 +471,7 @@ struct ModelControlAuthorizationTests {
             case .busy: world.count = .known(1)
             case .expired: world.now += .seconds(6)
             case .unknown: world.count = .unknown
+            case .foreignListener: world.count = .ownershipChanged
             case .replacement:
                 world.replacement = world.driver.state
                 world.replacement?.server = ServerID(999)
@@ -415,7 +485,7 @@ struct ModelControlAuthorizationTests {
         defer { world.duringProbe = {} }
         let response = await world.respond("POST", "/v1/models/tone/stop", "Bearer " + client.token)
         let expected = switch change {
-        case .busy, .replacement: 409
+        case .busy, .replacement, .foreignListener: 409
         case .revoked: 401
         case .disabled: 403
         case .unknown, .expired, .resetting, .shutdown, .generation: 503

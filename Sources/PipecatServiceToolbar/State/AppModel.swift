@@ -112,7 +112,11 @@ final class AppModel {
         sampledListeners = listeners
         // An in-process listener can restart on the same PID and port.
         sampler.invalidate()
-        sampler.setOwners(Dictionary(listeners.values.map { ($0.info.port, $0.info.pid) }, uniquingKeysWith: { first, _ in first }))
+        let byPort = Dictionary(grouping: listeners.values, by: { $0.info.port })
+        sampler.setOwners(byPort.compactMapValues { values in
+            guard values.count == 1 else { return nil }
+            return values.first?.info.pid
+        })
         usage = sampler.snapshot()
     }
 
@@ -139,7 +143,7 @@ final class AppModel {
         let snapshot = sampler.snapshot()
         guard let running = ModelAPI.readyListener(model.driver.observationState), sampledListeners[model.service]?.info == running,
             sampledListeners[model.service]?.id == (model.driver.state.server ?? model.driver.state.native),
-            let usage, usage.generation == snapshot.generation,
+            let usage, usage.generation == snapshot.generation, snapshot.owners[running.port] == running.pid,
             case .known(let count) = snapshot.counts[running.port]
         else { return "Connections unknown" }
         return count == 1 ? "1 connection" : "\(count) connections"

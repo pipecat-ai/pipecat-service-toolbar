@@ -40,6 +40,7 @@ extension Subprocess: ServerProcess {}
 /// The in-process stt-protocol server (`STTWebSocketServer`).
 public protocol NativeSpeechServer: AnyObject, Sendable {
     var onLog: (@Sendable (String) -> Void)? { get set }
+    var isListening: Bool { get }
     func start(port: Int) async throws -> Int
     func stop()
 }
@@ -158,10 +159,10 @@ public final class ServiceDriver {
 
     private var environment: (any ServiceEnvironment)? { host?.serviceEnvironment }
 
-    /// The process can exit while its final supervised events are still draining.
+    /// A process can exit while its final supervised events drain, or a native listener can fail after readiness.
     public var observationState: LifecycleState {
         var observed = state
-        if server?.isRunning == false { observed.running = nil }
+        if server?.isRunning == false || nativeServer?.isListening == false { observed.running = nil }
         return observed
     }
 
@@ -290,6 +291,7 @@ public final class ServiceDriver {
         switch state.phase {
         case .running, .starting:
             if state.server != nil, server?.isRunning != true { return .unavailable }
+            if state.phase == .running, nativeServer?.isListening == false { return .unavailable }
             if state.phase == .starting { return .accepted }
             return state.running != nil ? .alreadySatisfied : .unavailable
         default: return nil
@@ -368,7 +370,7 @@ public final class ServiceDriver {
             }
         }
         if state.phase == .stopping { return .accepted }
-        guard state.phase == .running else { return .conflict }
+        guard state.phase == .running, observationState.running != nil else { return .conflict }
         dispatch(.apiStopRequested(expected))
         return state.phase == .installed ? .completed : .accepted
     }
