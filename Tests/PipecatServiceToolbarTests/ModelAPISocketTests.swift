@@ -69,6 +69,40 @@ struct DiscoveryFixture {
 }
 
 struct ModelAPISocketTests {
+    @Test func headResponsesOmitBodyAndPreserveMethodMetadata() async throws {
+        let world = try DiscoveryFixture()
+        defer { try? world.remove() }
+        let listener = try world.listen()
+        defer { listener.stop() }
+        try await world.pythonAsync("""
+            def raw_response(method, target):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                    client.settimeout(5)
+                    client.connect(path)
+                    client.sendall(f"{method} {target} HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n".encode())
+                    chunks = []
+                    while True:
+                        chunk = client.recv(4096)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                header, body = b"".join(chunks).split(b"\\r\\n\\r\\n", 1)
+                status, *fields = header.decode().split("\\r\\n")
+                headers = dict((name.lower(), value.strip()) for name, value in (field.split(":", 1) for field in fields))
+                return int(status.split()[1]), headers, body
+
+            for target, allow in [("/v1/models", "GET"), ("/v1/models/tone/start", "POST")]:
+                status, headers, body = raw_response("HEAD", target)
+                assert status == 405 and headers["allow"] == allow
+                assert "content-length" not in headers
+                assert body == b"", (target, body)
+                status, headers, body = raw_response("PUT", target)
+                assert status == 405 and headers["allow"] == allow
+                assert int(headers["content-length"]) == len(body)
+                assert json.loads(body) == {"error": "method_not_allowed"}
+            """)
+    }
+
     @Test func headerAndPeerContract() {
         for method in ["GET", "POST"] {
             for (headers, valid) in [

@@ -127,7 +127,7 @@ public final class ModelAPISocket: Sendable {
                         result = .error(400, "bad_request")
                     }
                     DispatchQueue.global(qos: .utility).async {
-                        Self.reply(result, to: client)
+                        Self.reply(result, omitBody: request?.0 == "HEAD", to: client)
                         close(client)
                         slots.signal()
                     }
@@ -284,7 +284,7 @@ public final class ModelAPISocket: Sendable {
         return inet_pton(AF_INET6, String(addressText), &address) == 1
     }
 
-    private static func reply(_ result: ModelAPIResponse, to fd: Int32) {
+    private static func reply(_ result: ModelAPIResponse, omitBody: Bool, to fd: Int32) {
         var one: Int32 = 1
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         guard
@@ -301,10 +301,11 @@ public final class ModelAPISocket: Sendable {
             metadata = result.allowedMethod.map { "Allow: \($0.rawValue)\r\n" } ?? ""
         default: metadata = ""
         }
+        let contentLength = omitBody ? "" : "Content-Length: \(result.body.count)\r\n"
         var bytes = Data(
-            "HTTP/1.1 \(result.status) \(phrase)\r\nContent-Type: application/json\r\nContent-Length: \(result.body.count)\r\nConnection: close\r\n\(metadata)\r\n"
+            "HTTP/1.1 \(result.status) \(phrase)\r\nContent-Type: application/json\r\n\(contentLength)Connection: close\r\n\(metadata)\r\n"
                 .utf8)
-        bytes.append(result.body)
+        if !omitBody { bytes.append(result.body) }
         bytes.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
