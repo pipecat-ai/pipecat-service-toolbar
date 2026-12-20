@@ -189,3 +189,10 @@ can no longer establish zero usage. The app sampler retains invalidated and inde
 stop probes until they return, closes probe admission on quit, and drains them
 before shutdown completes. Discovery compares the candidate lifecycle state across
 qualification to catch receipt-invalidating transitions that retain the service ID.
+
+
+**2026-12-20 — discovery sequence correction.** The list response in the reviewed
+sequence returns the service ID, endpoint and observed connection count, with
+capability fields. Clients construct the config route as `/v1/models/{id}/config`
+from that ID, as in the Python example in the [model API guide](../model-api.md).
+No config link field is part of the response schema.
