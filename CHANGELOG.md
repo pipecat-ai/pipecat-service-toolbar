@@ -17,6 +17,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 | App version | Shipped as | Date |
 |---|---|---|
+| 0.7.0 | Local model discovery and opt-in lifecycle control (build 478) | 2026-12-20 |
 | 0.6.0 | Gated Phonon 4.5M, 6.8M and 13.3M, TTS 0.10.1 and STT 0.7.2 (build 477) | 2026-12-15 |
 | 0.5.0 | Cohere Transcribe, STT 0.7.0 and the version in the gear menu (build 476) | 2026-12-14 |
 | 0.4.2 | First Developer ID signed and notarized build (build 475) | 2026-11-23 |
@@ -30,6 +31,8 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 | 0.1.0 | 0.7.0 (first release) | 2026-10-25 |
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-20
 
 ### Added
 
