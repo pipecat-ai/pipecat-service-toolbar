@@ -70,18 +70,18 @@ struct PanelUsageIntegrationTests {
         }
         install(.kokoro)
         try app.startModelAPI(path: files.socket)
-        let get = Task.detached { try files.python("assert request('/v1/models') == (503, {'error': 'generation_changed'})") }
+        let get = Task { try await files.pythonAsync("assert request('/v1/models') == (503, {'error': 'generation_changed'})") }
         var starts = started.stream.makeAsyncIterator()
         #expect(await starts.next() == [.kokoro])
         install(.tone)
         release.continuation.yield()
         try await get.value
-        try await Task.detached { try files.python("""
+        try await files.pythonAsync("""
             status, body = request('/v1/models')
             assert status == 200
             tone = next(row for row in body['models'] if row['id'] == 'tone')
             assert tone['apiStartAvailable'] is True and tone['apiStartDenialReason'] is None
-            """) }.value
+            """)
         await app.shutdownAll()
     }
 
@@ -103,10 +103,10 @@ struct PanelUsageIntegrationTests {
         state.requested = true
         app.model(.tone).driver.setPreviewState(state)
         try app.startModelAPI(path: files.socket)
-        try await Task.detached { try files.python("""
+        try await files.pythonAsync("""
             for route in ["/v1/models?kind=invalid", "/v1/models/tone?connected=true", "/v1/models#bad"]:
                 assert request(route)[0] == 400
-            """) }.value
+            """)
         await app.shutdownAll()
     }
 
@@ -193,7 +193,7 @@ struct PanelUsageIntegrationTests {
         app.model(.tone).driver.setPreviewState(state)
         try app.startModelAPI(path: files.socket)
         let expected = change == .none ? 200 : 503
-        let get = Task.detached { try files.python("assert request('/v1/models/tone')[0] == \(expected)") }
+        let get = Task { try await files.pythonAsync("assert request('/v1/models/tone')[0] == \(expected)") }
         for await _ in started.stream {}
         switch change {
         case .none: break
@@ -238,8 +238,8 @@ struct PanelUsageIntegrationTests {
             let client = app.controlCredentials.issue(name: "fixture")
             try app.startModelAPI(path: files.socket)
             let route = "/v1/models/" + Service.appleSpeech.rawValue + "/stop"
-            request = Task.detached {
-                try files.python("assert request('\(route)', 'POST', {'Authorization': 'Bearer \(client.token)'})[0] == 503")
+            request = Task {
+                try await files.pythonAsync("assert request('\(route)', 'POST', {'Authorization': 'Bearer \(client.token)'})[0] == 503")
             }
         } else {
             request = nil
@@ -277,12 +277,12 @@ struct PanelUsageIntegrationTests {
             app.model(service).driver.setPreviewState(state)
         }
         try app.startModelAPI(path: files.socket)
-        try await Task.detached { try files.python("""
+        try await files.pythonAsync("""
             status, body = request('/v1/models')
             assert status == 200
             rows = {row['id']: row for row in body['models']}
             assert all(rows[k]['endpoint'] is None and rows[k]['connectionCount'] is None for k in ('tone', 'kokoro'))
-            """) }.value
+            """)
         #expect(sampler.snapshot().owners.isEmpty)
         #expect(app.connectionLabel(app.model(.tone)) == "Connections unknown")
         #expect(app.connectionLabel(app.model(.kokoro)) == "Connections unknown")
@@ -359,7 +359,7 @@ struct PanelUsageIntegrationTests {
         var ticks = deadlines.stream.makeAsyncIterator()
         #expect(await ticks.next() == clock.origin + .seconds(2))
         #expect(app.connectionLabel(model) == "2 connections")
-        try await Task.detached { try files.python("assert request('/v1/models/tone')[1]['connectionCount'] == 2") }.value
+        try await files.pythonAsync("assert request('/v1/models/tone')[1]['connectionCount'] == 2")
         #expect(clock.history.count == 1)
         #expect(clock.history.first?.quitAdjusted[19011] == .known(1))
 
@@ -373,7 +373,7 @@ struct PanelUsageIntegrationTests {
         clock.advance(.seconds(8))
         #expect(app.connectionLabel(model) == "Connections unknown")
         #expect(clock.history.count == 2)
-        try await Task.detached { try files.python("assert request('/v1/models/tone')[1]['connectionCount'] == 0") }.value
+        try await files.pythonAsync("assert request('/v1/models/tone')[1]['connectionCount'] == 0")
         #expect(app.connectionLabel(model) == "0 connections")
         #expect(clock.history.count == 3)
         await app.shutdownAll()
@@ -407,7 +407,7 @@ struct PanelUsageIntegrationTests {
         #expect(await ConnectionCountLiveTests.count(port: port, expected: 1) == .known(1))
         app.panelVisibilityChanged(true)
         let route = "/v1/models/" + Service.appleSpeech.rawValue
-        try await Task.detached { try files.python("assert request('\(route)')[1]['connectionCount'] == 2") }.value
+        try await files.pythonAsync("assert request('\(route)')[1]['connectionCount'] == 2")
         #expect(app.connectionLabel(model) == "2 connections")
         app.panelVisibilityChanged(false)
         await app.shutdownAll()

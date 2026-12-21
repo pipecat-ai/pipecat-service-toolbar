@@ -184,9 +184,6 @@ struct ModelControlAuthorizationTests {
         let first = world.credentials.issue(name: "first")
         let second = world.credentials.issue(name: "second")
         world.credentials.revoke(first.id)
-        func python(_ script: String) async throws {
-            try await Task.detached { try files.python(script) }.value
-        }
         let setup = """
             target = "/v1/models/tone"
             valid = {"Authorization": "Bearer \(second.token)"}
@@ -201,7 +198,7 @@ struct ModelControlAuthorizationTests {
                 finally:
                     client.close()
             """
-        try await python(setup + """
+        try await files.pythonAsync(setup + """
 
             for route, allow in [("/v1/models", "GET"), (target, "GET"), (target + "/config", "GET"),
                                   (target + "/start", "POST"), (target + "/stop", "POST"),
@@ -242,10 +239,10 @@ struct ModelControlAuthorizationTests {
             assert "\(second.token)" not in json.dumps(row)
             """)
         world.credentials.enabled = false
-        try await python(setup + "\nassert wire(target + '/start', 'POST')[:3] == (403, None, None)")
+        try await files.pythonAsync(setup + "\nassert wire(target + '/start', 'POST')[:3] == (403, None, None)")
         #expect(world.starts == 0 && world.stops == 0 && world.probes == 0)
         world.credentials.enabled = true
-        try await python(setup + """
+        try await files.pythonAsync(setup + """
 
             assert wire(target + "/stop", "POST", valid)[:3] == (200, None, None)
             assert wire(target + "/start", "POST", valid)[:3] == (202, None, None)
@@ -254,9 +251,9 @@ struct ModelControlAuthorizationTests {
             """)
         world.process.emit(#"{"event":"ready","port":8665,"rate":24000,"pid":4242}"#)
         await ServiceDriverTests().until { world.driver.state.phase == .running }
-        try await python(setup + "\nassert post('start') == 200\nassert post('stop') == 202")
+        try await files.pythonAsync(setup + "\nassert post('start') == 200\nassert post('stop') == 202")
         await ServiceDriverTests().until { world.driver.state.phase == .installed }
-        try await python(setup + "\nassert post('stop') == 200")
+        try await files.pythonAsync(setup + "\nassert post('stop') == 200")
         #expect(world.probes == 1 && world.process.stops == 1)
         #expect(world.wanted.current.isEmpty && world.lastUsed.writes.isEmpty && world.host.externalProbes.isEmpty)
     }

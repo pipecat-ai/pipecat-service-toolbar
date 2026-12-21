@@ -18,13 +18,9 @@ struct DiscoveryFixture {
         try FileManager.default.removeItem(at: root)
     }
 
-    func python(_ script: String) throws {
-        let result = try pythonResult(script)
-        #expect(result.status == 0, "\(result.diagnostics)")
-    }
-
     func pythonAsync(_ script: String) async throws {
-        // The socket handler needs Swift executor threads while the Python client waits.
+        // Keep blocking subprocess I/O off the cooperative executor, including
+        // detached tasks: the socket handler needs executor threads to answer.
         let result = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 continuation.resume(with: Result { try pythonResult(script) })
@@ -34,6 +30,7 @@ struct DiscoveryFixture {
     }
 
     private func pythonResult(_ script: String) throws -> (status: Int32, diagnostics: String) {
+        try #require(withUnsafeCurrentTask { $0 == nil }, "Blocking Python client must run outside a Swift task")
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -193,10 +190,10 @@ struct ModelAPISocketTests {
         }
     }
 
-    @Test func privateListenerIsExclusiveAndCanBeRestarted() throws {
+    @Test func privateListenerIsExclusiveAndCanBeRestarted() async throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
-        try world.python("""
+        try await world.pythonAsync("""
             try:
                 request("/v1/models")
             except FileNotFoundError:
@@ -207,7 +204,7 @@ struct ModelAPISocketTests {
         let listener = try world.listen()
         defer { listener.stop() }
         #expect(throws: (any Error).self) { try world.listen() }
-        try world.python("""
+        try await world.pythonAsync("""
             import stat
             directory = os.stat(os.path.dirname(path))
             node = os.lstat(path)
@@ -220,13 +217,13 @@ struct ModelAPISocketTests {
         let replacement = try world.listen()
         defer { replacement.stop() }
         listener.stop()
-        try world.python("assert request('/v1/models')[0] == 200")
+        try await world.pythonAsync("assert request('/v1/models')[0] == 200")
     }
 
-    @Test func recoversStaleSocketAndPreservesReplacementOnStop() throws {
+    @Test func recoversStaleSocketAndPreservesReplacementOnStop() async throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
-        try world.python("""
+        try await world.pythonAsync("""
             os.mkdir(os.path.dirname(path), 0o700)
             with socket.socket(socket.AF_UNIX) as stale:
                 stale.bind(path)
@@ -234,7 +231,7 @@ struct ModelAPISocketTests {
             """)
         let listener = try world.listen()
         defer { listener.stop() }
-        try world.python("""
+        try await world.pythonAsync("""
             assert request("/v1/models")[0] == 200
             os.unlink(path)
             with open(path, "x") as f:
@@ -244,7 +241,7 @@ struct ModelAPISocketTests {
         #expect(try String(contentsOf: world.socket, encoding: .utf8) == "replacement")
     }
 
-    @Test func refusesLivePeerEvenWithoutToolbarLock() throws {
+    @Test func refusesLivePeerEvenWithoutToolbarLock() async throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
         let peer = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -268,7 +265,7 @@ struct ModelAPISocketTests {
         try #require(chmod(world.socket.path, 0o600) == 0)
         try #require(Darwin.listen(peer, 4) == 0)
         #expect(throws: (any Error).self) { try world.listen() }
-        try world.python("""
+        try await world.pythonAsync("""
             with socket.socket(socket.AF_UNIX) as client:
                 client.settimeout(3)
                 client.connect(path)

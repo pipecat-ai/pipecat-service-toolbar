@@ -117,7 +117,7 @@ struct ModelAPITests {
         }
     }
 
-    @Test func unavailablePhasesAndEmptyInventory() throws {
+    @Test func unavailablePhasesAndEmptyInventory() async throws {
         let world = try DiscoveryFixture()
         defer { try? world.remove() }
         for (phase, error) in [
@@ -127,7 +127,7 @@ struct ModelAPITests {
         ] {
             let listener = try world.listen(phase: phase)
             defer { listener.stop() }
-            try world.python("""
+            try await world.pythonAsync("""
                 for route in ["/v1/models", "/v1/models/tone", "/v1/models/tone/config"]:
                     status, body = request(route)
                     assert status == 503 and body["error"] == "\(error)", (status, body)
@@ -135,7 +135,7 @@ struct ModelAPITests {
         }
         let listener = try world.listen()
         defer { listener.stop() }
-        try world.python("""
+        try await world.pythonAsync("""
             assert request("/v1/models") == (200, {"models": []})
             assert request("/v1/models/tone")[0] == 404
             """)
@@ -165,7 +165,7 @@ struct ModelAPITests {
         ]
         let listener = try world.listen(states: states, counts: [port: .known(2), unknown.port: .unknown])
         defer { listener.stop() }
-        try world.python("""
+        try await world.pythonAsync("""
             status, body = request("/v1/models")
             assert status == 200
             rows = {m["id"]: m for m in body["models"]}
