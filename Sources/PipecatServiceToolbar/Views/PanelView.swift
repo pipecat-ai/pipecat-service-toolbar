@@ -739,6 +739,10 @@ struct FooterBar: View {
                     "Restore running services on launch",
                     isOn: Binding(get: { app.restoreOnLaunch }, set: { app.restoreOnLaunch = $0 }))
                 Divider()
+                if let updater = app.updater {
+                    UpdateMenuItems(updater: updater)
+                    Divider()
+                }
                 Text(AppVersion.current)
                 Button(quitTitle) { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
@@ -763,6 +767,24 @@ struct FooterBar: View {
     }
 
     private var quitTitle: String { app.quitTitle }
+}
+
+private struct UpdateMenuItems: View {
+    @ObservedObject var updater: AppUpdater
+
+    var body: some View {
+        Button(updater.availableVersion.map { "Update Available (\($0))…" } ?? "Check for Updates…") {
+            updater.checkForUpdates()
+        }
+            .disabled(!updater.canCheckForUpdates)
+        Toggle(
+            "Automatically check for updates",
+            isOn: Binding(get: { updater.automaticChecks }, set: updater.setAutomaticChecks))
+        Toggle(
+            "Automatically install updates on quit",
+            isOn: Binding(get: { updater.automaticInstallation }, set: updater.setAutomaticInstallation))
+            .disabled(!updater.automaticChecks)
+    }
 }
 
 struct IssuedModelToken {

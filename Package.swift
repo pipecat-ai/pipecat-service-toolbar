@@ -7,6 +7,9 @@ import PackageDescription
 let package = Package(
     name: "PipecatServiceToolbar",
     platforms: [.macOS(.v15)],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
+    ],
     targets: [
         .target(
             name: "PipecatToolbarCore",
@@ -15,7 +18,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "PipecatServiceToolbar",
-            dependencies: ["PipecatToolbarCore"],
+            dependencies: ["PipecatToolbarCore", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/PipecatServiceToolbar",
             swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [

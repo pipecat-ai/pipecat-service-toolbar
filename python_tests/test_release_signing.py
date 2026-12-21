@@ -451,6 +451,8 @@ def build_root(tmp_path: Path, bindir: Path) -> Path:
     for rel in ("build_app.sh", "resolve_release_identity.sh", "lib/release_env.sh"):
         shutil.copy(SCRIPTS / rel, root / "scripts" / rel)
         (root / "scripts" / rel).chmod(0o755)
+    (root / "updates").mkdir()
+    (root / "updates/public-key.txt").write_text("A" * 43 + "=\n")
     _stub(bindir, "uv", "echo BUILD_STARTED; exit 99\n")
     return root
 
@@ -530,6 +532,18 @@ def test_dev_mode_never_reads_dotenv_or_the_keychain(build_root, bindir, tmp_pat
     assert not (tmp_path / "security-calls").exists()
 
 
+@pytest.mark.parametrize("key", [None, "not a public key", "A" * 42 + "B="])
+def test_release_preflight_refuses_missing_or_invalid_update_key(build_root, bindir, tmp_path, key):
+    path = build_root / "updates/public-key.txt"
+    if key is None:
+        path.unlink()
+    else:
+        path.write_text(key)
+    r = _build(build_root, bindir, tmp_path, SIGN_MODE="release", APPLE_TEAM_ID=TEAM)
+    assert not _started(r)
+    assert "updates/public-key.txt" in r.stderr
+
+
 def test_sign_modes_pick_the_timestamp_and_release_verifies():
     code = BUILD.read_text()
     dev = code[code.index("    dev)") : code.index("    release)")]
@@ -537,7 +551,7 @@ def test_sign_modes_pick_the_timestamp_and_release_verifies():
     assert 'TIMESTAMP="--timestamp=none"' in dev
     assert 'TIMESTAMP="--timestamp"' in release
     signing = code[code.index('step "Signing') :]
-    assert signing.count('"$TIMESTAMP"') == 2
+    assert signing.count('"$TIMESTAMP"') == 3
     assert "--timestamp=none" not in signing
     assert 'verify_release_signature.sh" "$APP" "$APPLE_TEAM_ID"' in signing
 

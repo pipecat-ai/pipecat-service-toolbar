@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         model.bootstrap()
+        model.updater = AppUpdater.configured()
     }
 
     /// Set while the quit confirmation is on screen; a terminate arriving then is refused.

@@ -49,6 +49,11 @@ case "$SIGN_MODE" in
         [[ -z "${BUNDLE_ID:-}" ]] || die "SIGN_MODE=release refuses a BUNDLE_ID override"
         SIGN_IDENTITY="$("$SCRIPTS/resolve_release_identity.sh" "$APPLE_TEAM_ID")" || exit 1
         TIMESTAMP="--timestamp"
+        UPDATE_KEY_FILE="$MACOS_DIR/updates/public-key.txt"
+        [[ -f "$UPDATE_KEY_FILE" ]] || die "Missing updates/public-key.txt (see docs/development.md, Software updates)"
+        UPDATE_PUBLIC_KEY="$(cat "$UPDATE_KEY_FILE")"
+        [[ "$UPDATE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]] \
+            || die "updates/public-key.txt must contain a base64 Ed25519 public key"
         echo "    Developer ID identity $SIGN_IDENTITY (team $APPLE_TEAM_ID)"
         ;;
     *) die "SIGN_MODE must be dev or release (got '$SIGN_MODE')" ;;
@@ -76,11 +81,30 @@ iconutil -c icns "$ICONSET" -o "$WORK/AppIcon.icns"
 
 step "Assembling $(basename "$APP")"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin" "$APP/Contents/Resources/wheels"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources/bin" "$APP/Contents/Resources/wheels"
 cp "$BIN_DIR/$EXE" "$APP/Contents/MacOS/$EXE"
+FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
+# The SwiftPM executable can find Sparkle alongside itself during swift run/test.
+# The installed app instead has the framework in its standard bundle location.
+install_name_tool -add_rpath @loader_path/../Frameworks "$APP/Contents/MacOS/$EXE"
+# This app is unsandboxed, so it needs neither of the optional XPC services.
+rm -rf "$FRAMEWORK/Versions/Current/XPCServices" "$FRAMEWORK/XPCServices"
+cp "$MACOS_DIR/.build/artifacts/sparkle/Sparkle/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 cp "$SCRIPTS/Info.plist" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
+if [[ "$SIGN_MODE" == release ]]; then
+    /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://pipecat-ai.github.io/pipecat-service-toolbar/appcast.xml" "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUEnableAutomaticChecks bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUAutomaticallyUpdate bool false' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SURequireSignedFeed bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SURequireFeedBundleIdentifier bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUVerifyUpdateBeforeExtraction bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUAllowsPackageUpdates bool false' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUAllowsKeyRotationBeforeExtraction bool false' "$APP/Contents/Info.plist"
+fi
 if [[ -n "${BUNDLE_ID:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist"
 fi
@@ -98,8 +122,18 @@ step "Signing (identity: $SIGN_IDENTITY, $SIGN_MODE)"
 # Inside-out: the nested uv binary first, then the bundle seal. A release signature asks
 # Apple's timestamp server, so it needs the network.
 codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$APP/Contents/Resources/bin/uv"
+for nested in "$FRAMEWORK/Versions/Current/Autoupdate" "$FRAMEWORK/Versions/Current/Updater.app" "$FRAMEWORK"; do
+    codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$nested"
+done
+ENTITLEMENTS="$SCRIPTS/PipecatServiceToolbar.entitlements"
+if [[ "$SIGN_MODE" == dev ]] && codesign -dvv "$FRAMEWORK" 2>&1 | grep -qx 'TeamIdentifier=not set'; then
+    # Ad-hoc and self-signed development builds have no Developer ID TeamIdentifier.
+    ENTITLEMENTS="$WORK/dev.entitlements"
+    cp "$SCRIPTS/PipecatServiceToolbar.entitlements" "$ENTITLEMENTS"
+    /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$ENTITLEMENTS"
+fi
 codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" \
-    --entitlements "$SCRIPTS/PipecatServiceToolbar.entitlements" "$APP"
+    --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --deep --strict "$APP"
 if [[ "$SIGN_MODE" == "release" ]]; then
     "$SCRIPTS/verify_release_signature.sh" "$APP" "$APPLE_TEAM_ID"

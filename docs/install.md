@@ -37,8 +37,14 @@ The long hexadecimal value must equal the one in the `.sha256` file.
 
 ## Update
 
-Quit the running app first (menu bar icon → **Quit**), then repeat the install steps and choose
-**Replace**. Your models, settings and logs stay where they are.
+Open the toolbar's gear menu and choose **Check for Updates…** or **Update Available…**. The update dialog shows release notes
+and offers to install and relaunch. Automatic checks are enabled by default. You can also opt into
+**Automatically install updates on quit** in the gear menu. That downloads updates in the background
+and installs them when you quit normally. If you choose to relaunch with clients connected, the toolbar
+asks before stopping the services. The usual restore setting applies on the next launch.
+
+For an older app without the updater, quit the running app first, then repeat the install steps and
+choose **Replace**. Your models, settings and logs stay where they are with either update method.
 
 If you previously ran a self-signed tester build or a build made from source, macOS asks once again
 for Microphone and Speech Recognition access, because the app is now signed by a different certificate.

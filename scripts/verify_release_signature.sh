@@ -3,14 +3,15 @@
 #
 #   scripts/verify_release_signature.sh <app> <team-id>
 #
-# For the bundle and every nested executable in Contents/Resources/bin:
+# For the bundle, every nested executable in Contents/Resources/bin and the
+# embedded Sparkle framework and helpers when present:
 #   - codesign --verify --strict passes (--deep for the bundle);
 #   - the leaf authority is "Developer ID Application: …", chained to Apple's
 #     Developer ID Certification Authority and Apple Root CA;
 #   - TeamIdentifier is <team-id>;
 #   - the hardened runtime flag is set;
 #   - the signature carries a secure timestamp ("Timestamp=", not "Signed Time=");
-#   - no com.apple.security.get-task-allow entitlement (notarization rejects it).
+#   - no com.apple.security.get-task-allow or disable-library-validation entitlement.
 # The bundle's Identifier must be ai.pipecat.ServiceToolbar.
 #
 # It checks the signature only. Notarization and stapling are separate (scripts/package_dmg.sh).
@@ -60,6 +61,9 @@ check() {
     case "$entitlements" in
         *com.apple.security.get-task-allow*) fail "$label" "has the get-task-allow entitlement" ;;
     esac
+    case "$entitlements" in
+        *com.apple.security.cs.disable-library-validation*) fail "$label" "has the disable-library-validation entitlement" ;;
+    esac
     if [[ "$label" == "app" ]]; then
         printf '%s\n' "$info" | grep -qxF "Identifier=$BUNDLE_ID_EXPECTED" \
             || fail "$label" "Identifier is not $BUNDLE_ID_EXPECTED"
@@ -72,6 +76,12 @@ if [[ -d "$app/Contents/Resources/bin" ]]; then
         [[ -f "$exe" && -x "$exe" ]] || continue
         check "$exe" "Contents/Resources/bin/$(basename "$exe")" ""
     done
+fi
+framework="$app/Contents/Frameworks/Sparkle.framework"
+if [[ -d "$framework" ]]; then
+    check "$framework/Versions/Current/Autoupdate" "Sparkle Autoupdate" ""
+    check "$framework/Versions/Current/Updater.app" "Sparkle Updater.app" ""
+    check "$framework" "Sparkle.framework" ""
 fi
 
 if ((failures > 0)); then
