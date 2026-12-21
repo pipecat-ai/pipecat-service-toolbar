@@ -20,7 +20,9 @@ extraction provenance and compatibility: docs/migration.md.
 - Keep bundle identifier `ai.pipecat.ServiceToolbar`, signing identity continuity,
   preference keys, AppPaths layout, cache precedence, and environment fingerprints compatible.
 - App version/build: app-version.json (only there; notes in CHANGELOG.md, which is the app's, not the
-  servers'). Build numbers only increase.
+  servers'). Build numbers only increase. Only a release PR changes app-version.json, as its last
+  commit; feature PRs add notes under `## [Unreleased]`. Build and tag that bump commit, not the
+  merge commit (docs/development.md "Release PR").
 - Server pins: `server-pins/tts/` holds the TTS wheel manifest and shared constraints.
   `server-pins/stt/constraints/` holds the per-engine STT constraints.
   App releases must not implicitly upgrade server packages or force model downloads.
