@@ -89,3 +89,4 @@ dist/
 
 # JetBrains IDE settings
 .idea/
+/.conduct
