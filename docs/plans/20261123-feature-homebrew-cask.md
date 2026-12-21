@@ -149,6 +149,10 @@ app-distribution plan. Then close this plan.
 
 ## Findings
 
+- 2026-12-21: [In-app software updates](20261221-feature-app-auto-update.md) supersedes the assumption
+  that the notarized app lacks an updater. Revisit the cask's `auto_updates` setting before shipping
+  an updater-enabled release through Homebrew; this plan's original manual-release decision remains historical.
+
 - 2026-11-23: no tap or Pipecat cask found (see Context).
 - **A tap is a separate repository.** The toolbar repository builds the DMG and holds the release. The tap holds
   one small cask file per app (version, release URL, SHA-256) and never a binary. `brew tap` clones the whole

@@ -1,0 +1,139 @@
+# In-app Software Updates
+
+**Status**: In Review
+**Component**: distribution
+**Plan format**: 2
+**Branch**: feature/app-auto-update
+**Created**: 2026-12-21
+**Completed**: YYYY-MM-DD (fill when done)
+
+## Objective
+
+Allow an installed, Developer ID signed Toolbar to discover, authenticate, download and install newer public releases. Preserve the existing model environments, settings and graceful service shutdown.
+
+## Context
+
+- The app is a Swift 6 executable package targeting macOS 15, packaged by `scripts/build_app.sh` and notarized by `scripts/package_dmg.sh`. `app-version.json` currently records 0.7.0, build 479; the script maps these to the bundle's two version keys.
+- `ToolbarApp.swift` owns the AppKit terminate handshake, including the connected-client prompt and asynchronous shutdown. `AppModel.swift` restores the wanted set on launch. `AppPaths.swift` puts environments and models outside the app bundle.
+- The Settings gear menu is implemented in `PanelView.swift`. Current public releases are immutable GitHub releases with a versioned DMG and checksum; the self-signed tester channel is independent.
+- The original distribution plan deferred in-app updates. See [distribution](20261117-feature-app-distribution.md) and [notarization](20261123-feature-notarized-dmg.md).
+
+## Requirements
+
+- Pin Sparkle 2.11.0 (current production release at planning time), bundle and sign it for the existing CLI build. Retain the existing bundle ID, Developer ID, build numbering and server pin rules.
+- Support automatic update checks by default, a manual Check for Updates action, an Update Available menu label, Sparkle's release-note/installation UI and user-controlled automatic checks and installation. Automatically downloaded updates are installed on a normal quit; users can explicitly install and relaunch from the update dialog. Never initiate a silent restart of running speech services.
+- All update-triggered termination must use the same shutdown handshake and connected-client prompt as Quit. No model deletion, environment reset, pin movement or version bump in this feature PR.
+- Only configured Developer ID release bundles enable the updater. Development, self-signed tester and unbundled test/icon processes must not check the production feed.
+- Use the stable HTTPS appcast URL on the repository's GitHub Pages site, a pinned public Ed25519 key, signed appcast and signed archive, with package-based updates disabled. Publish only final notarized stable release DMGs after verifying the published byte checksum. Keep signing private material in the maintainer's Keychain and team backup; commit only public data. The first updater-enabled version is installed manually.
+
+## Implementation Checklist
+
+### Phase 1: Framework and client
+
+- Add the pinned SwiftPM dependency and embed the framework preserving links, sign nested code inside-out, verify runpaths and release signatures. Apply release-only feed configuration before signing.
+- Own a single standard updater in the AppDelegate, expose manual checks and persisted Sparkle preferences in the gear menu. Delegate automatic installations to normal quit, and preserve the existing termination path. No automatic force quit.
+- Exercise an updater-enabled test bundle with the release configuration, and confirm development bundles launch without checks.
+
+### Phase 2: Publication
+
+- Provide maintainer tooling to produce a signed appcast from a published, verified versioned DMG using Sparkle's pinned tools. Publish the appcast separately from immutable GitHub release assets via the GitHub Pages workflow. Only public feed files enter Pages.
+- Document key initialization/backup, first release, publishing order and two-build acceptance test. Verify failure cases for wrong release, missing/notarization-invalid asset and invalid key/feed configuration.
+
+### Phase 3: Verify and document
+
+- Run formatting/lint, Python and Swift suites, `just app-build`; inspect linked embedded framework and verify signature on the assembled app. Document user-facing behavior and release process.
+- Test an update between two separately installed temporary app bundles, with and without clients, before publishing the first enabled release. Test bad signatures and no network. Never replace the real installed app for testing.
+
+## Technical Specifications
+
+- `Package.swift` and `Package.resolved` pin the framework; `scripts/build_app.sh`, `scripts/Info.plist`, `scripts/verify_release_signature.sh` own assembly and code signing. The upstream SwiftPM artifact is checksum verified and contains the release tools.
+- `Sources/PipecatServiceToolbar/App/` owns the updater and launch/quit lifecycle; `Sources/PipecatServiceToolbar/State/AppModel.swift` exposes the optional updater to the SwiftUI view hierarchy; `PanelView.swift` renders its settings. Sparkle owns its preference persistence and verification.
+- A static feed in `updates/` and a Pages workflow publish signed metadata. Appcast enclosure URLs name immutable GitHub release assets. Build numbers are compared using Sparkle's version rules, with human display versions from the existing bundle keys.
+
+### Integration Seams
+
+| Owner | Contract |
+|---|---|
+| AppDelegate | Single updater for configured release bundles; termination always goes through existing drain |
+| Sparkle | Verify signatures, check/download/update UI, install app bundle on quit or explicit relaunch |
+| Release maintainer | Sign final notarized, published asset and feed using dedicated key; preserve monotonic build numbers |
+| Pages | Serve appcast bytes unchanged at stable HTTPS URL |
+
+## Architecture & Call Flow
+
+```mermaid
+graph LR
+  R[Notarized release DMG] --> G[GitHub Releases]
+  R --> S[Sparkle signing tools]
+  S --> P[GitHub Pages appcast]
+  P --> T[Toolbar updater]
+  G --> T
+  T --> Q[AppKit graceful quit]
+  Q --> I[Sparkle installer]
+  I --> A[Updated Toolbar]
+```
+
+```mermaid
+sequenceDiagram
+  participant T as Toolbar
+  participant P as Pages
+  participant G as GitHub Releases
+  participant I as Sparkle installer
+  T->>P: Check signed appcast
+  P-->>T: Newer build and signed enclosure
+  T->>G: Download DMG
+  G-->>T: Notarized signed archive
+  T->>T: Verify and show update or wait for quit
+  T->>T: Graceful termination, persist wanted services
+  T->>I: App exited
+  I->>I: Replace application bundle
+  I-->>T: Relaunch if requested
+```
+
+| Step | Trigger | Enters context | Cleared/persisted | Turn boundary |
+|---|---|---|---|---|
+| Check | Scheduler or gear menu | Signed feed | Sparkle preferences | App stays running |
+| Download | User approves or opts in | Archive bytes | Sparkle staging | App stays running |
+| Quit | User quits or requests relaunch | Existing client assessment | Wanted set and caches persist | App terminates after drain |
+| Install | App exits | Verified archive | App bundle replaced | New process on relaunch |
+
+## Review Focus
+
+- [Sparkle setup](https://sparkle-project.org/documentation/), [publishing](https://sparkle-project.org/documentation/publishing/), and [updater delegate](https://sparkle-project.org/documentation/api-reference/Protocols/SPUUpdaterDelegate.html).
+- Nested framework signing, runtime loader paths for CLI builds and development tests, and feed signing/key continuity.
+- Automatic installation must never bypass the quit guard, and appcast publishing must never advertise a rehearsal, draft, tester, or mutable asset.
+
+## Testing Notes
+
+Targeted updater configuration and release-tool tests. Existing shutdown and restore tests remain authoritative for the AppKit lifecycle. A real two-build signed update on a temporary install is a release acceptance gate.
+
+## Acceptance Criteria
+
+- Configured release app can check, show notes, and update using a signed feed and verified DMG. Unconfigured dev builds perform no update check.
+- Automatic install waits for ordinary quit; manual relaunch asks about existing connected clients and drains safely. Models and preferences survive the replacement.
+- Release tooling fails closed on invalid inputs and produces a deployable signed feed after publication. Published update activation is verified separately from code integration.
+- Full applicable local tests and build pass, with any environment-blocked steps recorded explicitly.
+
+## Progress
+
+- [x] Framework and client
+- [x] Publication tooling and deployment workflow
+- [x] Verification and documentation of implementation
+- [ ] Release acceptance on isolated installed bundles, before first updater-enabled release
+
+## Findings
+
+- Sparkle 2.11.0 requires `SUVerifyUpdateBeforeExtraction` with signed feeds. The bundle also requires the signed feed's bundle identifier and disables package updates and key rotation before extraction.
+- The release framework, updater helper app and Autoupdate executable are signed inside-out. The Developer ID build keeps library validation. Only development builds whose signature lacks a team identifier receive the library-validation exception needed to load the framework.
+- The dedicated Keychain signing key was generated with maintainer approval. Its public key matches `updates/public-key.txt`. A secure team backup and Pages activation are release setup steps.
+- The first appcast must be generated after the next stable release is published; the feature branch does not bump the app version or publish a release.
+
+## Issues & Solutions
+
+## Final Results
+
+- Swift test suite: 609 tests passed across 62 suites after the final updater menu change.
+- Final Python suite: 828 passed, 3 skipped. Focused signing, appcast and documentation tests: 91 passed. Ruff formatting and lint passed.
+- Development app build passed; Developer ID release build and its nested signatures were independently verified. The release plist contains the committed public key and required signed-feed policy, and the packaged executable loaded the framework.
+- The pinned Sparkle tools produced a signed appcast for a temporary DMG with an ephemeral test key. Both the DMG and appcast signatures verified; modifying the signed release notes caused verification to fail. The fixture was never installed or published.
+- Production feed publication and two-build install/relaunch testing on an isolated test user remain release acceptance gates. No version or server pin changed.

@@ -1,0 +1,2 @@
+# Sparkle signs the exact appcast bytes; preserve them during checkout/indexing.
+updates/appcast.xml -text

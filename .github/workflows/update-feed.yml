@@ -1,0 +1,33 @@
+name: Publish Sparkle appcast
+on:
+  push:
+    branches: [main]
+    paths: [updates/appcast.xml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: sparkle-appcast
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Stage signed appcast bytes
+        run: |
+          mkdir -p _site
+          cp updates/appcast.xml _site/appcast.xml
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4

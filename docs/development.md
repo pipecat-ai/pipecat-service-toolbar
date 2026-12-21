@@ -257,7 +257,7 @@ in a git-ignored `.env`, and the maintainers' private signing note says where to
    the environment wins over it (an empty one counts as unset).
 3. `SIGN_MODE=release just app-build`. Every refusal (no Team ID, no identity, several identities, a
    `BUNDLE_ID` override, a debug build) happens before compiling. After signing,
-   `scripts/verify_release_signature.sh` checks the bundle and the nested `uv`: Developer ID chain,
+   `scripts/verify_release_signature.sh` checks the bundle, the nested `uv` and Sparkle helpers: Developer ID chain,
    Team ID, hardened runtime, secure timestamp, no `get-task-allow`.
 
 ## Notarized DMG
@@ -371,10 +371,54 @@ for an app release; use the commands above. 0.5.0 was lost this way and shipped 
 Afterwards download the asset, check it against the `.sha256`, and confirm `gh release view v<version>` shows
 the tag on the commit you built.
 
+For an updater-enabled release, also publish the [signed appcast](#software-updates) after these checks.
+
 `DMG_SKIP_NOTARIZE=1 just app-dmg` is a rehearsal: it signs but skips Apple's notary service, and the
 name ends in `-UNNOTARIZED`. It still needs the network: signing asks Apple's timestamp service for
 secure timestamps. Never share one. `DMG_APP_BUNDLE` packages a prebuilt bundle and is for tests only; the
 name then ends in `-TESTBUNDLE`. A rehearsal may overwrite an earlier rehearsal.
+
+### Software updates
+
+The app embeds the pinned Sparkle framework from SwiftPM. Only Developer ID release builds configure
+the production feed. The feed at `https://pipecat-ai.github.io/pipecat-service-toolbar/appcast.xml`
+and the versioned GitHub release DMG both carry Ed25519 signatures. Sparkle authenticates the feed,
+verifies the archive before extraction and checks the replacement app's signature. Package updates
+and key rotation before extraction are disabled. A normal app update preserves the bundle identifier,
+model caches and app data. The first update-enabled release must be installed from its DMG.
+
+**Signing setup.** The dedicated Keychain account is `ai.pipecat.ServiceToolbar`. The public key is
+tracked in `updates/public-key.txt`. Each release maintainer needs the same private key in their
+login Keychain. From the repository root run `swift package resolve` to stage the pinned tools in
+`.build/artifacts/sparkle/Sparkle/bin`. To check the current Keychain public key, run:
+
+```bash
+.build/artifacts/sparkle/Sparkle/bin/generate_keys --account ai.pipecat.ServiceToolbar -p
+```
+
+It must match `updates/public-key.txt`. For initial setup only, omit `-p` to create the key.
+Use Sparkle's `generate_keys --account ai.pipecat.ServiceToolbar -x <private-file>` to export a backup
+directly to a private location and add it to the team's password manager; import it on another
+release Mac with `-f <private-file>`. Remove temporary exports after confirming the backup. Never
+commit exported keys or print them. The updater's trust key is separate from the Apple signing key.
+
+**Publish the feed.** Configure the repository's GitHub Pages source to GitHub Actions once. After
+publishing the stable release and verifying its assets, run `just app-appcast v<version>` on the
+release Mac. This downloads the canonical DMG and its checksum from the published release, verifies
+the checksum, notarization, bundle configuration and Keychain key, and generates a signed appcast
+with embedded release notes. Only `updates/appcast.xml` is written, after verification of both
+signatures and the enclosure URL. Commit this file on a focused branch and merge the PR. The Pages
+workflow deploys the exact signed bytes from `main`; confirm the public feed matches the committed
+file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequent feed must
+advertise a higher build number.
+
+**Acceptance before first publication.** On an isolated test Mac or separate test user, install two
+successive signed fixture builds with a test feed and key. Check manual install/relaunch, automatic
+install on ordinary quit, cancel the connected-client confirmation, retry after disconnecting, and
+verify restoration of previously running services, preferences and existing model caches. Verify
+that a tampered feed or archive is rejected, and that offline checks leave the current app usable.
+Use an isolated test key/feed and app state. Never replace a real installed Toolbar or publish test
+builds to the production feed for this check.
 
 ### Troubleshooting
 

@@ -4,6 +4,15 @@
 app-build:
     scripts/build_app.sh
 
+# Generate the signed feed from an already-published release (no network publication).
+app-appcast tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/lib/release_env.sh
+    load_release_env .env
+    swift package resolve
+    uv run --no-sync python scripts/publish_appcast.py {{quote(tag)}}
+
 # Signs with SIGN_IDENTITY, else (scripts/resolve_sign_identity.sh) the self-signed
 # "Code Signing" identity when the keychain has it, so Microphone / Speech grants carry over to
 # and from app-install, else ad hoc. Then scripts/quit_app.sh quits a running copy, found

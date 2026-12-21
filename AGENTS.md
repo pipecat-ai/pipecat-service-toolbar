@@ -23,6 +23,10 @@ extraction provenance and compatibility: docs/migration.md.
   servers'). Build numbers only increase. Only a release PR changes app-version.json, as its last
   commit; feature PRs add notes under `## [Unreleased]`. Build and tag that bump commit, not the
   merge commit (docs/development.md "Release PR").
+- Sparkle update metadata: after publishing a stable notarized DMG, run `just app-appcast v<version>`
+  with the dedicated signing key in the login Keychain. Commit only the signed appcast and public
+  key. Keep the production feed disabled in developer and tester builds. See
+  docs/development.md "Software updates".
 - Server pins: `server-pins/tts/` holds the TTS wheel manifest and shared constraints.
   `server-pins/stt/constraints/` holds the per-engine STT constraints.
   App releases must not implicitly upgrade server packages or force model downloads.
