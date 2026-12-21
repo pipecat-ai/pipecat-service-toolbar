@@ -65,7 +65,9 @@ jobs:
         run: .venv/bin/python -c "import tts_server"
       - name: Stage the pinned wheel for offline qualification tests
         run: uv run --no-sync python scripts/prepare_tools.py --output .build/app-staging/wheels
-      - run: swift test
+      # Timing-sensitive subprocess and socket tests have internal concurrency.
+      # Avoid competing test cases saturating the hosted runner's worker pools.
+      - run: swift test --no-parallel
         env:
           REQUIRE_TONE_QUALIFICATION_TEST: "1"
       - name: Build complete app with pinned artifacts

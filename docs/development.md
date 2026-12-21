@@ -22,6 +22,9 @@ Swift tests live in `Tests/` so both work on case-insensitive filesystems.
 Stage the pinned wheel and constraints before the Swift suite so the offline
 Tone qualification test checks the same artifacts as macOS CI. The environment
 variable makes missing artifacts a test failure.
+The hosted macOS job uses `swift test --no-parallel` to prevent timing-sensitive
+tests from competing for worker threads on the runner. The concurrency exercised
+within each test remains active. Run `swift test` locally to exercise parallel tests.
 `just app-build` creates the bundle without installing or launching it.
 
 For an installed copy, `just app-install` builds, installs into `~/Applications`

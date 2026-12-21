@@ -19,10 +19,10 @@ struct DiscoveryFixture {
     }
 
     func pythonAsync(_ script: String) async throws {
-        // Keep blocking subprocess I/O off the cooperative executor, including
-        // detached tasks: the socket handler needs executor threads to answer.
+        // The client waits for both the Swift executor and dispatch workers used by
+        // the socket handler. Give blocking subprocess I/O its own thread.
         let result = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            Thread.detachNewThread {
                 continuation.resume(with: Result { try pythonResult(script) })
             }
         }
