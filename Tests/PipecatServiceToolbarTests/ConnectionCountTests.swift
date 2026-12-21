@@ -46,6 +46,52 @@ import Testing
 
         """
 
+    @Test func pairedViewsShareOneListingAndFailTogether() {
+        let ports = [19011, 19012, 19999]
+        let sample = ConnectionCount.sample(lsofOutput: Self.loopback, ports: ports, appPid: 205, owners: [19011: 162, 19012: 162, 19999: 999])
+        #expect(sample.inclusive == [19011: .known(2), 19012: .known(0), 19999: .known(0)])
+        #expect(sample.quitAdjusted == [19011: .known(1), 19012: .known(1), 19999: .known(0)])
+        let truncated = ConnectionCount.sample(lsofOutput: Self.loopback + "p42\nf3", ports: ports, appPid: 205, owners: [19011: 162, 19012: 162, 19999: 999])
+        let unknown = Dictionary(uniqueKeysWithValues: ports.map { ($0, ClientCount.unknown) })
+        #expect(truncated.inclusive == unknown)
+        #expect(truncated.quitAdjusted == unknown)
+    }
+
+    @Test func listenerProofAndEstablishedUsageMatrix() {
+        let port = 19011
+        let owned = "p162\nf1\nn127.0.0.1:19011\n"
+        let foreign = "p999\nf2\nn127.0.0.1:19011\n"
+        let wildcard = "p162\nf1\nn*:19011\n"
+        let connection = "p162\nf3\nn127.0.0.1:19011->127.0.0.1:22000\n"
+        for (listener, zero) in [("", ClientCount.unknown), (owned, .known(0)), (foreign, .ownershipChanged), (wildcard, .unknown), (owned + foreign, .ownershipChanged), (owned + wildcard, .known(0))] {
+            for established in [false, true] {
+                let sample = ConnectionCount.sample(lsofOutput: listener + (established ? connection : ""),
+                    ports: [port], appPid: 205, owners: [port: 162], requireListener: true)
+                #expect(sample.inclusive[port] == (zero == .known(0) && established ? .known(1) : zero))
+                #expect(sample.quitAdjusted[port] == .known(established ? 1 : 0))
+            }
+        }
+        let malformed = ConnectionCount.sample(lsofOutput: owned + "p42\nf3\nninvalid\n",
+            ports: [port], appPid: 205, owners: [port: 162], requireListener: true)
+        #expect(malformed.inclusive[port] == .unknown && malformed.quitAdjusted[port] == .unknown)
+    }
+
+    @Test func inclusiveUsageRequiresBothOwnedPIDAndLocalEndpoint() {
+        let foreignRows = """
+            p162
+            f9
+            n192.0.2.5:19011->192.0.2.6:50220
+            p800
+            f7
+            n127.0.0.1:19011->127.0.0.1:50221
+
+            """
+        for (listing, expected) in [(foreignRows, 0), (Self.loopback + foreignRows, 2)] {
+            let sample = ConnectionCount.sample(lsofOutput: listing, ports: [19011], appPid: 205, owners: [19011: 162])
+            #expect(sample.inclusive[19011] == .known(expected))
+        }
+    }
+
     @Test func countsEachClientOfALoopbackServer() {
         let result = Self.known(output: Self.loopback, ports: [19011, 19012], appPid: 1)
         #expect(Self.count(result, 19011) == 2)

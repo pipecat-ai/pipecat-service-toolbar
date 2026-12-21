@@ -14,7 +14,12 @@ public protocol ServiceEnvironment: Sendable {
     func install(_ backend: Service, mode: InstallMode) -> AsyncThrowingStream<InstallEvent, Error>
     /// `known`: what the last check saw, for when the environment can no longer report it.
     func remove(_ backend: Service, deleteModel: Bool, known: ModelCacheStatus?) async throws
+    func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec?
     func serveArguments(for info: ServiceInfo, port: Int) -> [String]?
+}
+
+extension ServiceEnvironment {
+    public func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? { nil }
 }
 
 extension EnvironmentManager: ServiceEnvironment {}
@@ -22,6 +27,7 @@ extension EnvironmentManager: ServiceEnvironment {}
 /// A supervised server process (`Subprocess`).
 public protocol ServerProcess: AnyObject, Sendable {
     var pid: Int32 { get }
+    var isRunning: Bool { get }
     var stdout: AsyncStream<String> { get }
     var stderr: AsyncStream<String> { get }
     func run() throws
@@ -34,6 +40,7 @@ extension Subprocess: ServerProcess {}
 /// The in-process stt-protocol server (`STTWebSocketServer`).
 public protocol NativeSpeechServer: AnyObject, Sendable {
     var onLog: (@Sendable (String) -> Void)? { get set }
+    var isListening: Bool { get }
     func start(port: Int) async throws -> Int
     func stop()
 }
@@ -53,6 +60,7 @@ public protocol ServiceHost: AnyObject {
     /// and the `EADDRINUSE` chain. A cancelled probe's outcome is not to be trusted
     /// (the driver drops it by tag).
     func probeExternal(port: Int) async -> ExternalProbe.Outcome
+    func probeOwnedListener(_ listener: ServiceRunningInfo) async -> ClientCount
     /// Stops Try it's audio (the server is going down).
     func detachTryIt()
     /// Drops the Try it session.
@@ -115,9 +123,28 @@ public final class ServiceDriver {
     @ObservationIgnored public var dependencies: ServiceDependencies
     @ObservationIgnored private var installTask: Task<Void, Never>?
     @ObservationIgnored private var cancelledInstall: Task<Void, Never>?
+    @ObservationIgnored private var qualifiedLaunch: Subprocess.Spec?
+    @MainActor private final class PendingAPIStart {
+        let initial: LifecycleState
+        let qualification: Task<Subprocess.Spec?, Never>
+        var waiters = 0
+        var result: APIIntentResult?
+        var owner: ServerID?
+
+        init(initial: LifecycleState, qualification: Task<Subprocess.Spec?, Never>) {
+            self.initial = initial
+            self.qualification = qualification
+        }
+    }
+
+    @ObservationIgnored private var pendingAPIStart: PendingAPIStart?
+    package var hasPendingAPIStart: Bool { pendingAPIStart != nil }
     @ObservationIgnored private var server: (any ServerProcess)?
     @ObservationIgnored private var nativeServer: (any NativeSpeechServer)?
     @ObservationIgnored private var logSink: LogSink?
+#if DEBUG
+    @ObservationIgnored private var previewState: LifecycleState?
+#endif
     @ObservationIgnored private var nextID = 0
     /// The output readers of each launched server, cancelled at its exit.
     @ObservationIgnored private var readers: [ServerID: [Task<Void, Never>]] = [:]
@@ -136,6 +163,28 @@ public final class ServiceDriver {
     }
 
     private var environment: (any ServiceEnvironment)? { host?.serviceEnvironment }
+
+    /// A process can exit while its final supervised events drain, or a native listener can fail after readiness.
+    public var observationState: LifecycleState {
+#if DEBUG
+        // Snapshot fixtures inject an entire observation without launching a real server.
+        if previewState == state { return state }
+#endif
+        var observed = state
+        if let running = observed.running, ServiceCounts.isOwned(state) {
+            let trustedPID: Int32?
+            if state.server != nil, let server, server.isRunning {
+                trustedPID = server.pid
+            } else if state.native != nil, nativeServer?.isListening == true {
+                trustedPID = ProcessInfo.processInfo.processIdentifier
+            } else {
+                trustedPID = nil
+            }
+            // A supervised ready event describes the direct child, not an independently owned listener.
+            if running.pid != trustedPID || running.port != info.port { observed.running = nil }
+        }
+        return observed
+    }
 
     // MARK: - Events
 
@@ -164,12 +213,16 @@ public final class ServiceDriver {
     /// one exception: `start(origin:)` records it, because it keys on the call's origin, which is
     /// not in the event stream.
     private func reduce(_ event: LifecycleEvent) -> [LifecycleEffect] {
+#if DEBUG
+        previewState = nil
+#endif
+        let apiStarted = state.apiStarted
         let before = state.phase
         let effects = ServiceLifecycle.reduce(&state, event)
         let store = dependencies.wanted
         let was = store.contains(service)
         let now = WantedTransition.next(
-            wanted: was, kind: event.kind, before: before, after: state.phase, quitting: quitting)
+            wanted: was, kind: event.kind, before: before, after: state.phase, quitting: quitting, apiStarted: apiStarted)
         if now != was { store.setWanted(now, for: service) }
         return effects
     }
@@ -255,6 +308,104 @@ public final class ServiceDriver {
     }
 
     public func stop() { dispatch(.stopRequested) }
+
+    private func ownedAPIStartResult(stillAuthorized: () -> Bool) async -> APIIntentResult? {
+        guard ServiceCounts.isOwned(state) else { return nil }
+        switch state.phase {
+        case .running, .starting:
+            if state.server != nil, server?.isRunning != true { return .unavailable }
+            if state.phase == .starting { return .accepted }
+            guard let listener = ModelAPI.readyListener(observationState),
+                let owner = state.server ?? state.native, let host
+            else { return .unavailable }
+            let started = ContinuousClock.now
+            let count = await host.probeOwnedListener(listener)
+            guard stillAuthorized(), !quitting else { return .unavailable }
+            guard (state.server ?? state.native) == owner, state.phase == .running else { return .conflict }
+            guard ModelAPI.readyListener(observationState) == listener,
+                ContinuousClock.now - started <= .seconds(5), case .known = count
+            else { return .unavailable }
+            return .alreadySatisfied
+        default: return nil
+        }
+    }
+
+    public func requestAPIStart(stillAuthorized: () -> Bool = { true }) async -> APIIntentResult {
+        guard stillAuthorized(), !quitting else { return .unavailable }
+        if let result = await ownedAPIStartResult(stillAuthorized: stillAuthorized) { return result }
+        switch state.phase {
+        case .installed, .failed:
+            guard host?.servicePaths != nil, ServiceLifecycle.isCurrent(.apiStartRequested, in: state) else { return .conflict }
+            let pending: PendingAPIStart
+            if let existing = pendingAPIStart {
+                guard existing.initial == state else { return .conflict }
+                pending = existing
+            } else {
+                let environment = environment
+                let service = service
+                let port = info.port
+                pending = PendingAPIStart(initial: state, qualification: Task.detached(priority: .utility) {
+                    environment?.qualifiedAPIStartSpec(for: service, port: port)
+                })
+                pendingAPIStart = pending
+            }
+            pending.waiters += 1
+            defer {
+                pending.waiters -= 1
+                if pending.waiters == 0 { pendingAPIStart = nil }
+            }
+            let spec = await pending.qualification.value
+            guard stillAuthorized(), !quitting else { return .unavailable }
+            if let result = pending.result {
+                guard result == .accepted || result == .alreadySatisfied else { return result }
+                guard let owner = pending.owner, (state.server ?? state.native) == owner else { return .conflict }
+                return await ownedAPIStartResult(stillAuthorized: stillAuthorized) ?? .conflict
+            }
+            guard state == pending.initial, host?.servicePaths != nil else { return .conflict }
+            let result: APIIntentResult
+            if let spec {
+                if dependencies.isPortFree(info.port) {
+                    qualifiedLaunch = spec
+                    defer { qualifiedLaunch = nil }
+                    dispatch(.apiStartRequested)
+                    pending.owner = state.server ?? state.native
+                    result = await ownedAPIStartResult(stillAuthorized: stillAuthorized) ?? .unavailable
+                } else {
+                    result = .conflict
+                }
+            } else {
+                result = .unqualified(service.apiStartDenialReason)
+            }
+            // A denied caller cannot resolve the shared intent for another caller.
+            pending.result = result
+            return result
+        case .notInstalled, .needsModel:
+            return .unqualified(service.apiStartDenialReason)
+        case .checking, .unavailable:
+            return .unavailable
+        default:
+            return .conflict
+        }
+    }
+
+    /// The observation and this dispatch must name the same owned process, even
+    /// when its replacement reused both the port and the OS process ID.
+    public func requestAPIStop(expected: ServerID?) -> APIIntentResult {
+        guard !quitting else { return .unavailable }
+        guard !hasPendingAPIStart else { return .conflict }
+        guard (state.server ?? state.native) == expected else { return .conflict }
+        guard let expected else {
+            switch state.phase {
+            case .installed, .notInstalled, .needsModel: return .alreadySatisfied
+            case .failed where state.install == nil && state.removal == nil: return .alreadySatisfied
+            default: return .conflict
+            }
+        }
+        if state.phase == .stopping { return .accepted }
+        guard state.phase == .running, observationState.running != nil else { return .conflict }
+        dispatch(.apiStopRequested(expected))
+        return state.phase == .installed ? .completed : .accepted
+    }
 
     // MARK: - External discovery
 
@@ -528,12 +679,20 @@ public final class ServiceDriver {
     }
 
     private func launch(port: Int) {
-        guard let paths = host?.servicePaths, let args = environment?.serveArguments(for: info, port: port) else {
+        guard let paths = host?.servicePaths else {
             dispatch(.launchFailed("This service cannot be started by the app."))
             return
         }
-        let sub = dependencies.makeProcess(
-            .init(executable: paths.python(service), arguments: args, environment: ProcessEnvironment.serve(service), holdStdin: true))
+        let spec: Subprocess.Spec
+        if state.apiStarted, let qualifiedLaunch {
+            spec = qualifiedLaunch
+        } else if !state.apiStarted, let args = environment?.serveArguments(for: info, port: port) {
+            spec = .init(executable: paths.python(service), arguments: args, environment: ProcessEnvironment.serve(service), holdStdin: true)
+        } else {
+            dispatch(.launchFailed("This service cannot be started by the app."))
+            return
+        }
+        let sub = dependencies.makeProcess(spec)
         let sink = LogSink(url: paths.appLog(service))
         sink.write("---- \(Date().formatted(.iso8601)) starting \(service.rawValue) on \(ServiceCatalog.host):\(port)")
         do {
@@ -660,6 +819,7 @@ public final class ServiceDriver {
 
     // MARK: - Previews
 
+#if DEBUG
     /// Puts the driver into a given state (the app's `--snapshot` renderer and tests).
     public func setPreviewState(
         _ state: LifecycleState, download: DownloadProgress? = nil, cache: ModelCacheStatus? = nil,
@@ -671,7 +831,9 @@ public final class ServiceDriver {
         self.log = log
         self.startDetail = startDetail
         self.installDetail = installDetail
+        previewState = self.state
     }
+#endif
 }
 
 extension LifecycleEffect {

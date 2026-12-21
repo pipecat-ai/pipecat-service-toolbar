@@ -71,7 +71,7 @@ public final class STTWebSocketServer: @unchecked Sendable {
         params.requiredLocalEndpoint = .hostPort(
             host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: UInt16(port)) ?? .any)
         let listener = try NWListener(using: params)
-        self.listener = listener
+        queue.sync { self.listener = listener }
         listener.newConnectionHandler = { [weak self] connection in
             guard let self else { return connection.cancel() }
             guard self.connections.count < Self.maxConnections else {
@@ -109,6 +109,13 @@ public final class STTWebSocketServer: @unchecked Sendable {
                 }
             }
             listener.start(queue: queue)
+        }
+    }
+
+    public var isListening: Bool {
+        queue.sync {
+            if let listener, case .ready = listener.state { return true }
+            return false
         }
     }
 

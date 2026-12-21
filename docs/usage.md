@@ -131,3 +131,13 @@ then **Start**. Right-click a running service to copy its URL or Pipecat snippet
 | `~/Library/Caches/pipecat-tts-build/uv/<version>/` | the pinned `uv` the build bundles (build time only; `PIPECAT_TTS_BUILD_CACHE` moves the root) |
 
 App diagnostics: `log stream --predicate 'subsystem == "ai.pipecat.ServiceToolbar"'`.
+
+The running panel shows established connections for each owned ready model,
+including Try It. Local applications can read the same counts and look up
+speech endpoints through the [local model API](model-api.md).
+
+To let a local client start or stop an installed model, open the gear menu,
+choose **Model API Control**, and enable the toggle. Enter a client name,
+choose **Issue Token**, and save the displayed token in that client's secret
+store before leaving the panel. **Revoke** removes one client's access.
+Switch the toggle off to suspend access for every client.

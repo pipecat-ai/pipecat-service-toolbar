@@ -11,13 +11,20 @@ uv sync --locked
 uv run ruff format .
 uv run ruff check .
 uv run pytest
-swift test
+uv run python scripts/prepare_tools.py --output .build/app-staging/wheels
+REQUIRE_TONE_QUALIFICATION_TEST=1 swift test
 just app-build
 ```
 
 The Python environment is lean: it installs the pinned TTS package for compatibility
 and live tone tests, without model extras. Python tests live in `python_tests/`;
 Swift tests live in `Tests/` so both work on case-insensitive filesystems.
+Stage the pinned wheel and constraints before the Swift suite so the offline
+Tone qualification test checks the same artifacts as macOS CI. The environment
+variable makes missing artifacts a test failure.
+The hosted macOS job uses `swift test --no-parallel` to prevent timing-sensitive
+tests from competing for worker threads on the runner. The concurrency exercised
+within each test remains active. Run `swift test` locally to exercise parallel tests.
 `just app-build` creates the bundle without installing or launching it.
 
 For an installed copy, `just app-install` builds, installs into `~/Applications`
@@ -42,6 +49,16 @@ just app-smoke   # unattended UI smoke: render, launch, quit and SIGTERM with no
 ```
 
 ## End-to-end tests
+
+Run the live listener and panel integration tests on macOS with:
+
+```bash
+PIPECAT_TOOLBAR_E2E=1 swift test --filter ConnectionCountLiveTests
+PIPECAT_TOOLBAR_E2E=1 swift test --filter liveClientsAgreeAcrossPanelDiscoveryAndQuit
+```
+
+These tests use temporary listeners and exercise real connection counts, the shared
+panel and discovery observations, and quit behavior. They require no model downloads.
 
 `AppleSpeechEndToEndTests` (in the `EndToEnd` filter) runs the debug app binary's
 `--serve-apple-speech <port>` mode, the same `STTWebSocketServer` + SpeechAnalyzer the

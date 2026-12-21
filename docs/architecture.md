@@ -49,10 +49,10 @@ flowchart LR
 | Audio | `AudioPlayer`, `TryItSession`, `STTTryItSession`, `AppleSpeech` | TTS playback, microphone and sample capture, SpeechAnalyzer. |
 | Views | `PanelView`, `ServiceDetailView`, `Components`, `Brand` | Running list, catalog, detail page, right-click menu, catmark artwork. |
 
-`PipecatToolbarCore` has no UI. The test target depends on it alone: unit
-tests, the lifecycle tests (`ServiceLifecycleTests` on the reducer,
-`ServiceDriverTests` with a fake process and environment) and the opt-in
-end-to-end tests.
+`PipecatToolbarCore` has no UI. The test target exercises Core through unit tests, lifecycle tests (`ServiceLifecycleTests` on the reducer,
+`ServiceDriverTests` with a fake process and environment) and opt-in
+end-to-end tests. It also imports the app target to exercise panel polling and
+HTTP discovery through the same AppModel.
 
 ### Development overrides
 
@@ -304,7 +304,9 @@ Again twice, Reset twice, quit during a Reset or a bootstrap).
 **Wanted flag.** The app persists the set of services it should run (`restore.wanted`
 in `UserDefaults`, `WantedServiceStore`). `WantedTransition.rule` gives every event kind two
 effects in one exhaustive switch, one before quit began and one after, and `next` takes
-`quitting` with no default, so a new kind or caller must choose. Before quit: a change into
+`quitting` and the pre-event API launch origin with no defaults, so a new kind or caller
+must choose. API Start and Stop intents and the ready, launch-failure, and exit events
+of an API-origin launch preserve membership in either mode. For ordinary events before quit: a change into
 `failed` (from a phase that was not already `failed`) clears the flag; otherwise
 `stopRequested` and `removeRequested` clear it, a service newly running (`ready` or
 `nativeBound` while the phase was not already `running`) sets it, anything else keeps it.
@@ -367,7 +369,10 @@ no leading zero in an octet or port, and 1-4 hex digits a group. Any other line 
 So does an `f` without its `n`, or an `n` without its `f`. So does a process with no file
 record. `ConnectionCount.clientCounts(lsofOutput:ports:appPid:)` turns no rows into an unknown
 count for every port (asks). Empty output is zero. Loopback
-tunnels count as clients. Half-open peers count until keepalive reaps them: about
+tunnels count as clients. Discovery and the Running panel use an independent shared
+background sample of LISTEN and ESTABLISHED rows, requiring the exact loopback
+listener PID for inclusive usage while counting established rows only. The API stop
+uses a fresh sample. See the [model API guide](model-api.md). Half-open peers count until keepalive reaps them: about
 140 s at the TTS server's keepalive defaults. The STT servers' keepalive is not verified
 here. External servers are not counted or stopped.
 
@@ -813,3 +818,21 @@ does not send this today; the check guards the contract's `cached` field.
 - **Logs.** The app never writes audio or transcripts to disk itself. Each
   service's log file holds what that server prints at INFO level, plus the
   app's start and stop markers.
+
+## Model discovery
+
+After the single-instance check, AppModel starts the private Unix socket listener.
+Launches with an isolated preferences suite omit the production socket. HTTP discovery
+and the Running panel use one ServiceUsageSampler for owned ready listeners,
+identified by service, port, PID and launch time. Two bounded background workers
+probe listener ownership and established loopback connections. Reset invalidates
+observations, and shutdown closes admission and drains outstanding work.
+See the [discovery protocol](model-api.md).
+
+AppModel routes authenticated POST requests on that socket to the service
+driver's restricted lifecycle intents. Client records in per-user preferences
+hold names and SHA-256 verifiers for independent random 256-bit tokens.
+Stop and repeated start sample the owned port and PID independently of discovery
+and recheck authorization, app generation and the driver's server identity.
+Stop also requires a fresh idle observation before dispatch. The gear menu owns
+issuance, individual revocation and the global control switch.

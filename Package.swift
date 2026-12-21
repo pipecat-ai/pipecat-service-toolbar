@@ -28,8 +28,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PipecatServiceToolbarTests",
-            // Core only: the lifecycle state machine lives there (`ServiceLifecycle`, `ServiceDriver`).
-            dependencies: ["PipecatToolbarCore"],
+            dependencies: ["PipecatToolbarCore", "PipecatServiceToolbar"],
             path: "Tests/PipecatServiceToolbarTests",
             // Read by path: real server frames, verified by python_tests/test_macos_catalog_drift.py.
             exclude: ["Fixtures"]

@@ -13,6 +13,7 @@ final class AppModel {
     enum Page: Equatable {
         case running
         case catalog
+        case modelControl
         case detail(Service, from: Page.Origin)
 
         enum Origin: Equatable { case running, catalog }
@@ -37,6 +38,123 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var discovery = ExternalDiscovery(app: self, prober: prober)
     /// The one hello prober: discovery's passes and every service's Start-path probe use it.
     @ObservationIgnored let prober: any HelloProber
+    private let sampler: ServiceUsageSampler
+    private let sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
+    private let expirySleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void
+    private let qualificationProbe: (@Sendable (Set<Service>) async -> Set<Service>)?
+    private var usage: ServiceUsageSnapshot?
+    private struct OwnedListener: Equatable {
+        let id: ServerID
+        let info: ServiceRunningInfo
+    }
+    private var sampledListeners: [Service: OwnedListener] = [:]
+    @ObservationIgnored private var usagePolling: Task<Void, Never>?
+    @ObservationIgnored private var usageExpiry: Task<Void, Never>?
+    @ObservationIgnored private var apiSocket: ModelAPISocket?
+
+    let controlCredentials: ModelControlAuthorization
+    private var inventoryGeneration: UInt64 = 0
+
+    func startModelAPI(path: URL) throws {
+        apiSocket = try ModelAPISocket(path: path) { [self] method, target, authorization in
+            await modelResponse(method: method, target: target, authorization: authorization)
+        }
+    }
+
+    private func modelResponse(method: String, target: String, authorization: String?) async -> ModelAPIResponse {
+        let route: ModelAPI.DiscoveryRoute
+        switch ModelAPI.requestRoute(method: method, target: target, phase: phase) {
+        case .rejected(let response): return response
+        case .discovery(let discovery): route = discovery
+        case .control(let control):
+            return await ModelAPI.control(
+                route: control, authorization: authorization, credentials: controlCredentials,
+                phase: { self.phase }, generation: { self.inventoryGeneration },
+                state: { self.model($0).driver.observationState },
+                hasPendingStart: { self.model($0).driver.hasPendingAPIStart },
+                probe: { await self.probeOwnedListener($0) },
+                start: { await self.model($0).requestAPIStart(stillAuthorized: $1) },
+                stop: { self.model($0).requestAPIStop(expected: $1) })
+        }
+        if case .rejected(let response) = route { return response }
+        var qualified: Set<Service> = []
+        await refreshUsage()
+        if phase == .ready {
+            func installedCandidates() -> Set<Service> {
+                route.qualificationCandidates(states: observationStates)
+            }
+            let candidates = installedCandidates()
+            let installation = states.filter { candidates.contains($0.key) }
+            if !candidates.isEmpty {
+                let generation = inventoryGeneration
+                if let qualificationProbe {
+                    qualified = await qualificationProbe(candidates)
+                } else if let manager {
+                    qualified = await manager.qualifiedAPIStarts(for: candidates)
+                }
+                if phase == .ready,
+                    generation != inventoryGeneration || candidates != installedCandidates()
+                    || installation != states.filter({ candidates.contains($0.key) })
+                {
+                    return .error(503, "generation_changed")
+                }
+            }
+        }
+        return ModelAPI.respond(route: route, phase: phase, states: observationStates, usage: currentUsage(),
+                                qualifiedStarts: qualified)
+    }
+
+    func probeOwnedListener(_ listener: ServiceRunningInfo) async -> ClientCount {
+        let counts = await sampler.freshProbe([listener.port: listener.pid])
+        return counts[listener.port] ?? .unknown
+    }
+
+    private func syncListeners() {
+        let listeners: [Service: OwnedListener] = phase == .ready ? observationStates.compactMapValues { state in
+            guard let info = ModelAPI.readyListener(state), let id = state.server ?? state.native else { return nil }
+            return OwnedListener(id: id, info: info)
+        } : [:]
+        guard listeners != sampledListeners else { return }
+        sampledListeners = listeners
+        // An in-process listener can restart on the same PID and port.
+        sampler.invalidate()
+        let byPort = Dictionary(grouping: listeners.values, by: { $0.info.port })
+        sampler.setOwners(byPort.compactMapValues { values in
+            guard values.count == 1 else { return nil }
+            return values.first?.info.pid
+        })
+        usage = sampler.snapshot()
+    }
+
+    private func refreshUsage() async {
+        usage = currentUsage()
+        _ = await sampler.refresh()
+        usage = currentUsage()
+        usageExpiry?.cancel()
+        if let deadline = sampler.expiryDeadline() {
+            usageExpiry = Task {
+                do { try await expirySleepUntil(deadline) } catch { return }
+                guard !Task.isCancelled else { return }
+                usage = currentUsage()
+            }
+        }
+    }
+
+    private func currentUsage() -> ServiceUsageSnapshot {
+        syncListeners()
+        return sampler.snapshot()
+    }
+
+    func connectionLabel(_ model: ServiceModel) -> String {
+        let snapshot = sampler.snapshot()
+        guard let running = ModelAPI.readyListener(model.driver.observationState), sampledListeners[model.service]?.info == running,
+            sampledListeners[model.service]?.id == (model.driver.state.server ?? model.driver.state.native),
+            let usage, usage.generation == snapshot.generation, snapshot.owners[running.port] == running.pid,
+            case .known(let count) = snapshot.counts[running.port]
+        else { return "Connections unknown" }
+        return count == 1 ? "1 connection" : "\(count) connections"
+    }
+
     var page: Page = .running
     /// Families of variants opened in the catalog's Available group.
     var expandedFamilies: Set<Service> = []
@@ -55,11 +173,20 @@ final class AppModel {
     /// (`PreferencesDomain`: the standard domain, or the suite a smoke run names).
     init(
         paths: AppPaths = .standard(), prober: any HelloProber = ExternalProbe(),
-        preferences: UserDefaults = PreferencesDomain.defaults()
+        preferences: UserDefaults = PreferencesDomain.defaults(),
+        sampler: ServiceUsageSampler = ServiceUsageSampler(),
+        sleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { try await ContinuousClock().sleep(until: $0) },
+        expirySleepUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { try await ContinuousClock().sleep(until: $0) },
+        qualificationProbe: (@Sendable (Set<Service>) async -> Set<Service>)? = nil
     ) {
+        self.sampler = sampler
+        self.sleepUntil = sleepUntil
+        self.expirySleepUntil = expirySleepUntil
+        self.qualificationProbe = qualificationProbe
         self.paths = paths
         self.prober = prober
         self.preferences = preferences
+        controlCredentials = ModelControlAuthorization(defaults: preferences)
         restoreOnLaunch = RestorePreference.isOn(preferences)
         let wantedStore = UserDefaultsWantedServiceStore(defaults: preferences)
         self.wantedStore = wantedStore
@@ -123,6 +250,10 @@ final class AppModel {
         Dictionary(uniqueKeysWithValues: services.map { ($0.service, $0.driver.state) })
     }
 
+    private var observationStates: [Service: LifecycleState] {
+        Dictionary(uniqueKeysWithValues: services.map { ($0.service, $0.driver.observationState) })
+    }
+
     var anyActive: Bool { counts.active > 0 }
 
     /// The Running panel's active branch, per kind: the active services plus the suggestion for an
@@ -178,6 +309,14 @@ final class AppModel {
         guard phase != .shuttingDown else { return }
         Log.app.info("panel visible: \(visible, privacy: .public)")
         discovery.setPanelVisible(visible)
+        usagePolling?.cancel()
+        usagePolling = visible ? Task {
+            while !Task.isCancelled {
+                await refreshUsage()
+                guard !Task.isCancelled else { return }
+                do { try await sleepUntil(sampler.nextPanelRefresh()) } catch { return }
+            }
+        } : nil
     }
 
     // MARK: - Lifecycle
@@ -185,7 +324,14 @@ final class AppModel {
     /// Applies `event` to the phase and runs what it asks for. The phase moves
     /// here, synchronously, before any job's task starts.
     private func send(_ event: AppEvent) {
-        for effect in AppLifecycle.reduce(&phase, event) {
+        let effects = AppLifecycle.reduce(&phase, event)
+        if phase == .resetting || phase == .shuttingDown {
+            inventoryGeneration &+= 1
+            sampledListeners = [:]
+            if phase == .shuttingDown { sampler.close() } else { sampler.invalidate() }
+            usage = nil
+        }
+        for effect in effects {
             switch effect {
             case .runBootstrap: job = Task { await runBootstrap() }
             case .clearPersistedServiceState:
@@ -311,6 +457,8 @@ final class AppModel {
     }
 
     private func runShutdown() async {
+        usagePolling?.cancel()
+        usageExpiry?.cancel()
         discovery.stop()
         sizes?.cancel()
         let manager = self.manager
@@ -318,6 +466,7 @@ final class AppModel {
             for model in services {
                 group.addTask { await model.shutdown() }
             }
+            group.addTask { await self.sampler.drain() }
             // The discovery pass `stop()` cancelled, with its probes and owner lookups.
             let discovery = self.discovery
             group.addTask { await discovery.drain() }
@@ -330,6 +479,8 @@ final class AppModel {
         // The job in flight unwinds (a Reset finishes its shutdown and deletion);
         // after quit it starts no other.
         await job?.value
+        apiSocket?.stop()
+        apiSocket = nil
     }
 
     /// Reset is offered only when the reducer would accept it

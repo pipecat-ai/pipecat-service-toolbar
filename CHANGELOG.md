@@ -17,6 +17,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 | App version | Shipped as | Date |
 |---|---|---|
+| 0.7.0 | Local model discovery and opt-in lifecycle control (build 478) | 2026-12-20 |
 | 0.6.0 | Gated Phonon 4.5M, 6.8M and 13.3M, TTS 0.10.1 and STT 0.7.2 (build 477) | 2026-12-15 |
 | 0.5.0 | Cohere Transcribe, STT 0.7.0 and the version in the gear menu (build 476) | 2026-12-14 |
 | 0.4.2 | First Developer ID signed and notarized build (build 475) | 2026-11-23 |
@@ -30,6 +31,17 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 | 0.1.0 | 0.7.0 (first release) | 2026-10-25 |
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- Local apps can discover installed speech models and their ready endpoints through
+  `~/.pipecat-service-toolbar/api/v1.sock`. The Running panel and the API show the same
+  connection counts, including Try It sessions.
+- Enable Model API Control in the gear menu to issue revocable client tokens. A client
+  can start a qualified Tone installation or request a stop for an idle, toolbar-owned
+  listener. See the [local model API guide](docs/model-api.md).
 
 ## [0.6.0] - 2026-12-15
 

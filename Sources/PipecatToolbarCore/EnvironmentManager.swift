@@ -1,4 +1,17 @@
+import CryptoKit
 import Foundation
+
+extension Service {
+    public var apiStartDenialReason: String {
+        switch family {
+        case .tone: "This installation has no matching offline qualification receipt."
+        case .appleSpeech: "System speech asset acquisition has not been qualified in isolation."
+        case .moonshine: "Moonshine attempts a CDN download when assets are incomplete."
+        case .phonon, .cohere: "Offline startup with the available cached weights has not been verified for this pin."
+        default: "Offline start for the pinned \(info.displayName) runtime has not been qualified."
+        }
+    }
+}
 
 public enum InstallStage: String, Sendable, Equatable {
     case queued, python, environment, packages, model, converting
@@ -93,6 +106,7 @@ public struct ModelCacheStatus: Sendable, Equatable {
 /// user installed. Work on one family's venv is serialized.
 public actor EnvironmentManager {
     public static let pythonVersion = "3.12"
+    private static let qualifiedTonePython = "3.12.14"
 
     public let paths: AppPaths
     public let tools: Tools
@@ -122,6 +136,43 @@ public actor EnvironmentManager {
             let marker = EnvironmentMarker.read(paths.marker(backend))
         else { return .missing }
         return marker.fingerprint == tools.fingerprint(for: backend.info) ? .ready(marker) : .outdated(marker)
+    }
+
+    // The compatibility fingerprint deliberately ignores constraints. Control qualifies
+    // one set of inputs independently, and only a fresh tone install earns a receipt.
+    private nonisolated var matchesToneQualification: Bool {
+        guard tools.source == .bundle, let constraints = tools.constraints else { return false }
+        return Self.digest(tools.wheel) == "52be38c2732158e999d27f9d7c1770cad43f97bbf123bbeeab80ce4f5ce7fb2d"
+            && Self.digest(constraints) == "f684e8ce29c76c45e30a0c6082d01837de474158cf6d80f55852d1003c96fe88"
+    }
+
+    private static func digest(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated var toneReceipt: URL {
+        paths.envDir(.tone).appending(path: ".offline-tone-v1")
+    }
+
+    /// Discovery verifies files on the environment actor. Launch verifies them again at dispatch.
+    public func qualifiedAPIStarts(for candidates: Set<Service>) -> Set<Service> {
+        candidates.filter { qualifiedAPIStartSpec(for: $0, port: $0.info.port) != nil }
+    }
+
+    public nonisolated func qualifiedAPIStartSpec(for service: Service, port: Int) -> Subprocess.Spec? {
+        guard service == .tone, isRequested(service), case .ready(let marker) = environmentStatus(service),
+            marker.python == Self.qualifiedTonePython, matchesToneQualification,
+            let digest = Self.digest(paths.marker(service)),
+            (try? String(contentsOf: toneReceipt, encoding: .utf8)) == digest,
+            let args = serveArguments(for: service.info, port: port)
+        else { return nil }
+        return .init(
+            executable: URL(fileURLWithPath: "/usr/bin/sandbox-exec"),
+            arguments: ["-p", "(version 1)(allow default)(deny network-outbound)(deny file-write*)",
+                        paths.python(service).path, "-I", "-B"] + args,
+            environment: ["PATH": "/usr/bin:/bin", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"],
+            holdStdin: true)
     }
 
     /// Whether the user installed this variant in its family's environment.
@@ -426,28 +477,46 @@ public actor EnvironmentManager {
         var installsPackages = buildsEnvironment || mode == .packages
         if mode == .full, case .outdated = status { installsPackages = true }
 
+        var qualifyingTone = backend == .tone && buildsEnvironment && matchesToneQualification
         if buildsEnvironment {
-            emit(.stage(.python))
-            try await step(backend, .python, emit: emit) {
-                Subprocess(
-                    .init(
-                        executable: self.tools.uv,
-                        arguments: ["python", "install", Self.pythonVersion], environment: env))
-            }
+            // Offline qualification is optional for an ordinary user installation.
+            while true {
+                let pythonSelector = qualifyingTone ? Self.qualifiedTonePython : Self.pythonVersion
+                emit(.stage(.python))
+                do {
+                    try await step(backend, .python, emit: emit) {
+                        Subprocess(
+                            .init(
+                                executable: self.tools.uv,
+                                arguments: ["python", "install", pythonSelector], environment: env))
+                    }
+                } catch let error as InstallError where qualifyingTone {
+                    emit(.log("\(error.message); retrying with Python \(Self.pythonVersion)."))
+                    qualifyingTone = false
+                    continue
+                }
 
-            emit(.stage(.environment))
-            // A half-built env from an interrupted install is never trusted.
-            do {
-                try discardEnvironment(backend)
-            } catch {
-                throw InstallError(stage: .environment, message: error.localizedDescription, logTail: [])
-            }
-            try await step(backend, .environment, emit: emit) {
-                Subprocess(
-                    .init(
-                        executable: self.tools.uv,
-                        arguments: ["venv", "--python", Self.pythonVersion, envDir.path],
-                        environment: env))
+                emit(.stage(.environment))
+                // A half-built env from an interrupted install is never trusted.
+                do {
+                    try discardEnvironment(backend)
+                } catch {
+                    throw InstallError(stage: .environment, message: error.localizedDescription, logTail: [])
+                }
+                do {
+                    try await step(backend, .environment, emit: emit) {
+                        Subprocess(
+                            .init(
+                                executable: self.tools.uv,
+                                arguments: ["venv", "--python", pythonSelector, envDir.path],
+                                environment: env))
+                    }
+                } catch let error as InstallError where qualifyingTone {
+                    emit(.log("\(error.message); retrying with Python \(Self.pythonVersion)."))
+                    qualifyingTone = false
+                    continue
+                }
+                break
             }
             // A new environment records its variants from the start, so it never
             // falls back to the pre-variant marker: until the commit point below
@@ -456,7 +525,12 @@ public actor EnvironmentManager {
         }
 
         if installsPackages {
+            if backend == .tone, Self.exists(toneReceipt) { try FileManager.default.removeItem(at: toneReceipt) }
             try await installPackages(backend, env: env, emit: emit)
+            if qualifyingTone, matchesToneQualification,
+                EnvironmentMarker.read(paths.marker(backend))?.python == Self.qualifiedTonePython, let digest = Self.digest(paths.marker(backend)) {
+                try? digest.write(to: toneReceipt, atomically: true, encoding: .utf8)
+            }
         }
         // The variant marker is the install's commit point: a Cancel that landed
         // during the steps above (the version probe ignores it) records nothing.

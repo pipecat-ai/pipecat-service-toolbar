@@ -11,7 +11,8 @@ Start with the [project README](../README.md) to build the app and connect Pipec
 | [Architecture](architecture.md) | Understand lifecycle state, supervision, protocols and packaging |
 | [Tester install (interim)](tester-install.md) | Install a self-signed build, for known testers who were sent a command by the owner |
 | [Migration and compatibility](migration.md) | Preserve an existing installation or move a server pin |
-| [Loopback authentication](loopback-auth.md) | Understand local access and the decision not to require tokens |
+| [Local model API](model-api.md) | Query installed models over the Unix socket and use client tokens for start and stop |
+| [Loopback authentication](loopback-auth.md) | Understand local access to the speech servers over loopback |
 
 ## Reference and history
 

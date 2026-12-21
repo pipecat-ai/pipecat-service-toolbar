@@ -154,6 +154,17 @@ final class ServiceModel: Identifiable {
         driver.start(origin: origin)
     }
     func stop() { driver.stop() }
+
+    func requestAPIStart(stillAuthorized: () -> Bool) async -> APIIntentResult {
+        guard app?.phase == .ready, acceptsActions else { return .unavailable }
+        return await driver.requestAPIStart(stillAuthorized: stillAuthorized)
+    }
+
+    func requestAPIStop(expected: ServerID?) -> APIIntentResult {
+        guard app?.phase == .ready, acceptsActions else { return .unavailable }
+        return driver.requestAPIStop(expected: expected)
+    }
+
     /// App quit: nothing new starts from here on; stop and wait.
     func shutdown() async { await driver.quit() }
     func dismissFailure() { driver.dismissFailure() }
@@ -175,6 +186,10 @@ extension ServiceModel: ServiceHost {
     var servicePaths: AppPaths? { app?.paths }
 
     func familyChanged() async { await app?.familyChanged(by: self) }
+
+    func probeOwnedListener(_ listener: ServiceRunningInfo) async -> ClientCount {
+        await app?.probeOwnedListener(listener) ?? .unknown
+    }
 
     func openTryIt(port: Int) {
         switch kind {

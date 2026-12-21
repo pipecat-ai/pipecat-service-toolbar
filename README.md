@@ -57,7 +57,17 @@ restore, quit confirmation, model deletion, logs and settings.
 
 ## Use a service from Pipecat
 
-These are service-construction snippets, not complete bots. For TTS, use the
+Discover ready local speech endpoints while the toolbar is running:
+
+```bash
+curl --unix-socket "$HOME/.pipecat-service-toolbar/api/v1.sock" \
+  'http://localhost/v1/models?state=ready'
+```
+
+See the [local model API](docs/model-api.md) for filters, model configuration,
+a Python client example and opt-in lifecycle control.
+
+For the service-construction snippets below, use the TTS adapter from the
 [pipecat-local-tts-server checkout](https://github.com/vr000m/pipecat-local-tts-server)
 after running `uv sync --extra examples` there, or copy its reference adapter into
 your bot project and adjust the import. See
@@ -88,6 +98,7 @@ For STT setup, consult the
 |---|---|
 | [Using the toolbar](docs/usage.md) | Menu controls, external servers, restore, quit, caches and logs |
 | [Services and models](docs/services.md) | Ports, model IDs, variants, licences and runtimes |
+| [Local model API](docs/model-api.md) | Discover models and speech endpoints, check connection counts, and enable authenticated start and stop |
 | [Development](docs/development.md) | Build, signing, tests, smoke checks and server pins |
 | [Architecture](docs/architecture.md) | Components, lifecycle, protocols, packaging and security |
 | [Migration and compatibility](docs/migration.md) | Existing installations, versioning and server-pin checklist |

@@ -19,6 +19,8 @@ struct PanelView: View {
             case .running:
                 RunningView()
                     .transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)))
+            case .modelControl:
+                ModelControlPanel()
             case .catalog:
                 CatalogView()
                     .transition(.move(edge: .trailing))
@@ -218,6 +220,9 @@ struct RunningRow: View {
                 StatusDot(color: .green)
                 Text(verbatim: "127.0.0.1:\(model.port)")
                     .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Text(app.connectionLabel(model))
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             case .external:
                 StatusDot(color: model.isExternalNotResponding ? .orange : .green)
@@ -722,6 +727,7 @@ struct FooterBar: View {
             }
             Spacer()
             Menu {
+                Button("Model API Control…") { app.page = .modelControl }
                 Button("Open Logs Folder") { app.openLogsFolder() }
                 Button("Open Models Folder") { app.openModelsFolder() }
                 Button("Open App Data Folder") { app.openDataFolder() }
@@ -757,6 +763,55 @@ struct FooterBar: View {
     }
 
     private var quitTitle: String { app.quitTitle }
+}
+
+struct IssuedModelToken {
+    let id: UUID
+    let token: String
+
+    func remaining(afterRevoking client: UUID) -> Self? {
+        client == id ? nil : self
+    }
+}
+
+private struct ModelControlPanel: View {
+    @Environment(AppModel.self) private var app
+    @State private var name = ""
+    @State private var secret: IssuedModelToken?
+
+    var body: some View {
+        @Bindable var credentials = app.controlCredentials
+        VStack(alignment: .leading, spacing: 12) {
+            Button("Back") { app.page = .running }
+            Text("Model API Control").font(.headline)
+            Toggle("Allow clients to start and stop models", isOn: $credentials.enabled)
+            TextField("Client name", text: $name)
+            Button("Issue Token") {
+                let issued = credentials.issue(name: name)
+                secret = IssuedModelToken(id: issued.id, token: issued.token)
+                name = ""
+            }
+            .disabled(!credentials.enabled || secret != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if let secret {
+                Text("Save this token now. It is shown once.")
+                Text(secret.token).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                Button("Done") { self.secret = nil }
+            }
+            List(credentials.clients) { client in
+                HStack {
+                    Text(client.name)
+                    Spacer()
+                    Button("Revoke") {
+                        credentials.revoke(client.id)
+                        secret = secret?.remaining(afterRevoking: client.id)
+                    }
+                }
+            }
+        }
+        .padding()
+        .onDisappear { secret = nil }
+        .onChange(of: credentials.enabled) { _, enabled in if !enabled { secret = nil } }
+    }
 }
 
 struct SetupBanner: View {

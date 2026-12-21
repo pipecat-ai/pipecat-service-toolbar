@@ -523,3 +523,9 @@ Not done here, for the operator: the Phase 3 spike and manual checks (second ter
 This historic plan predates the standalone toolbar repository. Its original
 source paths and decisions are preserved. Current ownership and installation
 compatibility are described in [migration.md](../migration.md).
+
+
+- 2026-12-20 correction: API intent kinds and the pre-event API-launch origin now
+  participate in the exhaustive `WantedTransition` policy. API membership-preserving
+  transitions are explicit overrides of the ordinary failure precedence. See the
+  [model API plan](20261217-feature-toolbar-model-api.md#review-follow-up-2026-12-20).

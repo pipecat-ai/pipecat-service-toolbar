@@ -70,7 +70,7 @@ public enum QuitGuardPolicy {
         let lines = busy.sorted { $0.key.rawValue < $1.key.rawValue }.map { service, count in
             switch count {
             case .known(let n): "\(service.info.displayName): \(n) connected client\(n == 1 ? "" : "s")"
-            case .unknown: "\(service.info.displayName): could not check for connected clients"
+            case .unknown, .ownershipChanged: "\(service.info.displayName): could not check for connected clients"
             }
         }
         let anyKnown = busy.values.contains { if case .known = $0 { true } else { false } }
