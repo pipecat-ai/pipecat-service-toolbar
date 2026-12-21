@@ -822,15 +822,17 @@ does not send this today; the check guards the contract's `cached` field.
 ## Model discovery
 
 After the single-instance check, AppModel starts the private Unix socket listener.
-HTTP readers sample usage against the current inventory held by the app. Both consumers
-use one ServiceUsageSampler for owned ready listeners, identified by service,
-port, PID and launch time. Reset and shutdown invalidate observations.
+Launches with an isolated preferences suite omit the production socket. HTTP discovery
+and the Running panel use one ServiceUsageSampler for owned ready listeners,
+identified by service, port, PID and launch time. Two bounded background workers
+probe listener ownership and established loopback connections. Reset invalidates
+observations, and shutdown closes admission and drains outstanding work.
 See the [discovery protocol](model-api.md).
 
 AppModel routes authenticated POST requests on that socket to the service
 driver's restricted lifecycle intents. Client records in per-user preferences
 hold names and SHA-256 verifiers for independent random 256-bit tokens.
-Stop samples the owned port and PID independently of discovery and checks
-authorization, app generation and the driver's server identity again before
-dispatch. The gear menu owns issuance, individual revocation and the global
-control switch.
+Stop and repeated start sample the owned port and PID independently of discovery
+and recheck authorization, app generation and the driver's server identity.
+Stop also requires a fresh idle observation before dispatch. The gear menu owns
+issuance, individual revocation and the global control switch.

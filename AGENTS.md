@@ -34,7 +34,8 @@ extraction provenance and compatibility: docs/migration.md.
 - Retain historical plans and inherited changelog entries as decision/release records.
 - Scan staged changes for credentials and private data before committing.
 - Keep [model discovery](docs/model-api.md) and the Running panel on one owned-listener sampler.
-  For an API stop, take a fresh observation and recheck authorization and listener ownership before dispatch.
+  For an API stop or repeated start, take a fresh observation and recheck authorization,
+  app generation and listener ownership before dispatch or acknowledgement.
 - To run the Tone receipt test as CI does, stage the pinned artifacts with
   `uv run python scripts/prepare_tools.py --output .build/app-staging/wheels`, then run
   `REQUIRE_TONE_QUALIFICATION_TEST=1 swift test`.

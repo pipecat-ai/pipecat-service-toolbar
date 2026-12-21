@@ -10,6 +10,14 @@ UTF-8 bytes. Setup errors, including an oversized path, appear in the app log.
 A missing socket or refused connection means the toolbar is unavailable.
 Permission denied indicates an access problem.
 
+To list installed models or discover ready STT endpoints from a terminal, run:
+
+```bash
+curl --unix-socket "$HOME/.pipecat-service-toolbar/api/v1.sock" http://localhost/v1/models
+curl --unix-socket "$HOME/.pipecat-service-toolbar/api/v1.sock" \
+  'http://localhost/v1/models?kind=stt&state=ready'
+```
+
 | GET route | JSON response |
 | --- | --- |
 | `/v1/models` | Object with a `models` array of installed variants, excluding external listeners |

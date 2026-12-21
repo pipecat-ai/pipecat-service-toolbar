@@ -47,6 +47,16 @@ just app-smoke   # unattended UI smoke: render, launch, quit and SIGTERM with no
 
 ## End-to-end tests
 
+Run the live listener and panel integration tests on macOS with:
+
+```bash
+PIPECAT_TOOLBAR_E2E=1 swift test --filter ConnectionCountLiveTests
+PIPECAT_TOOLBAR_E2E=1 swift test --filter liveClientsAgreeAcrossPanelDiscoveryAndQuit
+```
+
+These tests use temporary listeners and exercise real connection counts, the shared
+panel and discovery observations, and quit behavior. They require no model downloads.
+
 `AppleSpeechEndToEndTests` (in the `EndToEnd` filter) runs the debug app binary's
 `--serve-apple-speech <port>` mode, the same `STTWebSocketServer` + SpeechAnalyzer the
 app serves, and transcribes `say` clips through `STTClient`. It needs no permission
