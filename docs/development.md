@@ -315,6 +315,22 @@ or build does not match its commit.
 Share the `.dmg` and its `.sha256`. The manifest (commit, checksum, notary submission IDs) is your
 record. Recipients follow [Install the app](install.md).
 
+### Release PR
+
+A release is cut from its own PR, never from a feature PR:
+
+1. Feature PRs leave `app-version.json` alone and add their notes to `CHANGELOG.md` under
+   `## [Unreleased]` (create the heading if it is missing).
+2. The release PR's last commit, `release: <version> (build <build>)`, changes `app-version.json`,
+   renames `[Unreleased]` to `[<version>] - <date>` and adds the version history row. Nothing lands
+   on the branch after it; a fix found later means a new last commit with the next build number.
+3. Merge it with a regular merge, then build and tag the bump commit (below), not `main`'s merge
+   commit: a merge commit does not change `app-version.json` itself, so a DMG built there gets the
+   `-<shortsha>` suffix.
+
+If anything else reaches `main` before the release ships, it is not in the release: the tag stays on
+the bump commit. A build number already notarized (even one never published) is not reused.
+
 To publish a GitHub release, build from the commit that bumped `app-version.json` (so the name has no
 `-<shortsha>`), then upload only the `.dmg` and the `.sha256`. Never upload the manifest: it holds the notary
 submission IDs, and this repository is public.
