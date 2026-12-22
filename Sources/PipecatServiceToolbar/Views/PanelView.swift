@@ -777,12 +777,14 @@ private struct UpdateMenuItems: View {
             updater.checkForUpdates()
         }
             .disabled(!updater.canCheckForUpdates)
+        // Explicit setter closures avoid Swift 6.2.4's IRGen crash when converting
+        // an actor-isolated instance method reference to a Binding setter.
         Toggle(
             "Automatically check for updates",
-            isOn: Binding(get: { updater.automaticChecks }, set: updater.setAutomaticChecks))
+            isOn: Binding(get: { updater.automaticChecks }, set: { updater.setAutomaticChecks($0) }))
         Toggle(
             "Automatically install updates on quit",
-            isOn: Binding(get: { updater.automaticInstallation }, set: updater.setAutomaticInstallation))
+            isOn: Binding(get: { updater.automaticInstallation }, set: { updater.setAutomaticInstallation($0) }))
             .disabled(!updater.automaticChecks)
     }
 }

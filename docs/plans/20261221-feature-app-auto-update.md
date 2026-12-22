@@ -130,6 +130,8 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 
 ## Issues & Solutions
 
+- Hosted Xcode 26.3 (Swift 6.2.4) crashed during IR generation of the update menu's Bool binding setter reabstraction thunk. Both actor-isolated setter method references now use explicit closures, matching the existing gear menu bindings. The Swift suite passed locally; hosted verification of the affected toolchain remains pending.
+
 ## Final Results
 
 - Swift test suite: 609 tests passed across 62 suites after the final updater menu change.
