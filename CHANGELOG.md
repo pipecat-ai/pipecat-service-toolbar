@@ -35,7 +35,8 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 ### Added
 
 - Developer ID releases can check for and install signed application updates from the gear menu.
-  Automatic installation on quit is optional and uses the existing graceful shutdown.
+  Automatic downloads are optional, with installation on quit or an explicit option to skip a
+  prepared update. Installation uses the existing graceful shutdown.
 
 ## [0.7.0] - 2026-12-20
 

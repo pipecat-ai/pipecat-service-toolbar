@@ -417,7 +417,9 @@ advertise a higher build number.
 
 **Acceptance before first publication.** On an isolated test Mac or separate test user, install two
 successive signed fixture builds with a test feed and key. Check manual install/relaunch, automatic
-install on ordinary quit, cancel the connected-client confirmation, retry after disconnecting, and
+install on ordinary quit, disable future automatic downloads after staging an update, explicitly skip
+the prepared update and verify that quitting keeps the old build. Cancel the connected-client
+confirmation, retry after disconnecting, and
 verify restoration of previously running services, preferences and existing model caches. Verify
 that a tampered feed or archive is rejected, and that offline checks leave the current app usable.
 Use an isolated test key/feed and app state. Never replace a real installed Toolbar or publish test

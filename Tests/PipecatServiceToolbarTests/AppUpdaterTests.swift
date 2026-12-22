@@ -52,4 +52,33 @@ struct AppUpdaterTests {
         insecure["SUFeedURL"] = "http://example.com/appcast.xml"
         #expect(!AppUpdater.isConfigured(insecure))
     }
+
+    @Test func stagedUpdatePersistsUntilSkipFinishes() {
+        var staged = StagedAppUpdate.ready("0.8.0")
+        staged.finishSkip(succeeded: true)
+        #expect(staged == .ready("0.8.0"))
+        staged.finishSkip(succeeded: false)
+        #expect(staged == .ready("0.8.0"))
+
+        staged = .skipping("0.8.0")
+        staged.finishSkip(succeeded: false)
+        #expect(staged == .ready("0.8.0"))
+
+        staged = .skipping("0.8.0")
+        staged.finishSkip(succeeded: true)
+        #expect(staged == .none)
+    }
+
+    @Test func exposesStagedUpdateCallbacksToSparkle() {
+        // Sparkle calls optional Objective-C delegate methods. Verify the selectors
+        // are exported, without starting an updater against a live app or feed.
+        for selector in [
+            "updater:willInstallUpdateOnQuit:immediateInstallationBlock:",
+            "standardUserDriverWillHandleShowingUpdate:forUpdate:state:",
+            "updater:userDidMakeChoice:forUpdate:state:",
+            "updater:didFinishUpdateCycleForUpdateCheck:error:",
+        ] {
+            #expect(AppUpdater.instancesRespond(to: NSSelectorFromString(selector)), "Missing \(selector)")
+        }
+    }
 }

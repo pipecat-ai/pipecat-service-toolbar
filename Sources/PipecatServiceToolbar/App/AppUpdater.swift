@@ -3,16 +3,30 @@ import Combine
 import CoreFoundation
 import Sparkle
 
+/// Sparkle's download preference schedules future work. A prepared installer has
+/// its own lifecycle and survives changes to that preference.
+enum StagedAppUpdate: Equatable {
+    case none
+    case ready(String)
+    case skipping(String)
+
+    mutating func finishSkip(succeeded: Bool) {
+        guard case .skipping(let version) = self else { return }
+        self = succeeded ? .none : .ready(version)
+    }
+}
+
 /// The release bundle opts into Sparkle through signed Info.plist settings.
 /// Unbundled runs, development builds and tester drops have no feed or key.
 @MainActor
-final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
+final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     private lazy var controller = SPUStandardUpdaterController(
-        startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+        startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
     @Published private(set) var canCheckForUpdates = false
     @Published private(set) var automaticChecks = false
-    @Published private(set) var automaticInstallation = false
+    @Published private(set) var automaticDownloads = false
     @Published private(set) var availableVersion: String?
+    @Published private(set) var stagedUpdate: StagedAppUpdate = .none
 
     static func configured() -> AppUpdater? {
         guard isConfigured(Bundle.main.infoDictionary ?? [:]) else { return nil }
@@ -25,7 +39,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         let updater = controller.updater
         updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheckForUpdates)
         updater.publisher(for: \.automaticallyChecksForUpdates).assign(to: &$automaticChecks)
-        updater.publisher(for: \.automaticallyDownloadsUpdates).assign(to: &$automaticInstallation)
+        updater.publisher(for: \.automaticallyDownloadsUpdates).assign(to: &$automaticDownloads)
     }
 
     /// Require the full release trust configuration before starting any network
@@ -55,10 +69,30 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         controller.updater.automaticallyChecksForUpdates = enabled
     }
 
-    func setAutomaticInstallation(_ enabled: Bool) {
-        // Sparkle downloads in the background and installs on normal quit.
-        // Explicit Install & Relaunch uses the existing AppKit quit handshake.
+    func setAutomaticDownloads(_ enabled: Bool) {
+        // This setting affects future downloads. A prepared installer is still
+        // scheduled for quit; review and skip it through Sparkle's update alert.
         controller.updater.automaticallyDownloadsUpdates = enabled
+    }
+
+    func updater(
+        _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+        immediateInstallationBlock: @escaping () -> Void
+    ) -> Bool {
+        stagedUpdate = .ready(item.displayVersionString)
+        // Leave the updater free to resume the prepared installation in its
+        // standard UI, where Skip This Version cancels the installer.
+        return false
+    }
+
+    nonisolated func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+    ) {
+        // A resumed Sparkle session is authoritative about whether the installer
+        // is still staged. The standard user driver invokes this on the main thread.
+        MainActor.assumeIsolated {
+            stagedUpdate = state.stage == .installing ? .ready(update.displayVersionString) : .none
+        }
     }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
@@ -67,6 +101,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
         availableVersion = nil
+        stagedUpdate = .none
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
@@ -77,6 +112,15 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         _ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem,
         state: SPUUserUpdateState
     ) {
-        if choice == .skip { availableVersion = nil }
+        if choice == .skip {
+            availableVersion = nil
+            if state.stage == .installing {
+                stagedUpdate = .skipping(item.displayVersionString)
+            }
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        stagedUpdate.finishSkip(succeeded: error == nil)
     }
 }

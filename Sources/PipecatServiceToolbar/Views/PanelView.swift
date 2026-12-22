@@ -773,18 +773,27 @@ private struct UpdateMenuItems: View {
     @ObservedObject var updater: AppUpdater
 
     var body: some View {
-        Button(updater.availableVersion.map { "Update Available (\($0))…" } ?? "Check for Updates…") {
-            updater.checkForUpdates()
-        }
+        switch updater.stagedUpdate {
+        case .none:
+            Button(updater.availableVersion.map { "Update Available (\($0))…" } ?? "Check for Updates…") {
+                updater.checkForUpdates()
+            }
             .disabled(!updater.canCheckForUpdates)
+        case .ready(let version):
+            Text("Update \(version) will install on quit")
+            Button("Review or Skip Update…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+        case .skipping(let version):
+            Text("Canceling update \(version)…")
+        }
         // Explicit setter closures avoid Swift 6.2.4's IRGen crash when converting
         // an actor-isolated instance method reference to a Binding setter.
         Toggle(
             "Automatically check for updates",
             isOn: Binding(get: { updater.automaticChecks }, set: { updater.setAutomaticChecks($0) }))
         Toggle(
-            "Automatically install updates on quit",
-            isOn: Binding(get: { updater.automaticInstallation }, set: { updater.setAutomaticInstallation($0) }))
+            "Automatically download future updates (install on quit)",
+            isOn: Binding(get: { updater.automaticDownloads }, set: { updater.setAutomaticDownloads($0) }))
             .disabled(!updater.automaticChecks)
     }
 }

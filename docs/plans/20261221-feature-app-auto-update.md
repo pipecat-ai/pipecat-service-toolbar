@@ -21,10 +21,10 @@ Allow an installed, Developer ID signed Toolbar to discover, authenticate, downl
 ## Requirements
 
 - Pin Sparkle 2.11.0 (current production release at planning time), bundle and sign it for the existing CLI build. Retain the existing bundle ID, Developer ID, build numbering and server pin rules.
-- Support automatic update checks by default, a manual Check for Updates action, an Update Available menu label, Sparkle's release-note/installation UI and user-controlled automatic checks and installation. Automatically downloaded updates are installed on a normal quit; users can explicitly install and relaunch from the update dialog. Never initiate a silent restart of running speech services.
+- Support automatic update checks by default, a manual Check for Updates action, an Update Available menu label, Sparkle's release-note/installation UI and user-controlled automatic checks and future downloads. Automatically prepared updates install on a normal quit unless explicitly skipped in Sparkle's update dialog. Surface pending installation independently of the future-download setting. Never initiate a silent restart of running speech services.
 - All update-triggered termination must use the same shutdown handshake and connected-client prompt as Quit. No model deletion, environment reset, pin movement or version bump in this feature PR.
 - Only configured Developer ID release bundles enable the updater. Development, self-signed tester and unbundled test/icon processes must not check the production feed.
-- Use the stable HTTPS appcast URL on the repository's GitHub Pages site, a pinned public Ed25519 key, signed appcast and signed archive, with package-based updates disabled. Publish only final notarized stable release DMGs after verifying the published byte checksum. Keep signing private material in the maintainer's Keychain and team backup; commit only public data. The first updater-enabled version is installed manually.
+- Use the stable HTTPS appcast URL on the repository's GitHub Pages site, a pinned public Ed25519 key, signed appcast and signed archive, with package-based updates and signed-feed failure expiration disabled. Publish only final notarized stable immutable release DMGs after verifying the published byte checksum. Keep signing private material in the maintainer's Keychain and team backup; commit only public data. The first updater-enabled version is installed manually.
 
 ## Implementation Checklist
 
@@ -123,6 +123,7 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 
 ## Findings
 
+- Review fixes: require numeric zero for signed-feed failure expiration at assembly, runtime and publication; require GitHub's explicit immutable release flag; show prepared updates independently of automatic download preferences and resume Sparkle's skip dialog; retry DMG detach up to three times before forcing the read-only volume to detach.
 - Sparkle 2.11.0 requires `SUVerifyUpdateBeforeExtraction` with signed feeds. The bundle also requires the signed feed's bundle identifier and disables package updates and key rotation before extraction.
 - The release framework, updater helper app and Autoupdate executable are signed inside-out. The Developer ID build keeps library validation. Only development builds whose signature lacks a team identifier receive the library-validation exception needed to load the framework.
 - The dedicated Keychain signing key was generated with maintainer approval. Its public key matches `updates/public-key.txt`. A secure team backup and Pages activation are release setup steps.
@@ -130,12 +131,12 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 
 ## Issues & Solutions
 
-- Hosted Xcode 26.3 (Swift 6.2.4) crashed during IR generation of the update menu's Bool binding setter reabstraction thunk. Both actor-isolated setter method references now use explicit closures, matching the existing gear menu bindings. The Swift suite passed locally; hosted verification of the affected toolchain remains pending.
+- Hosted Xcode 26.3 (Swift 6.2.4) crashed during IR generation of the update menu's Bool binding setter reabstraction thunk. Both actor-isolated setter method references now use explicit closures, matching the existing gear menu bindings. All three hosted CI jobs passed on `1df7f91`.
 
 ## Final Results
 
-- Swift test suite: 609 tests passed across 62 suites after the final updater menu change.
-- Final Python suite: 828 passed, 3 skipped. Focused signing, appcast and documentation tests: 91 passed. Ruff formatting and lint passed.
-- Development app build passed; Developer ID release build and its nested signatures were independently verified. The release plist contains the committed public key and required signed-feed policy, and the packaged executable loaded the framework.
+- Swift test suite: 612 tests passed across 62 suites, including the staged-update skip state and the exported Sparkle delegate selectors.
+- Final Python suite: 846 passed, 3 skipped. Focused signing/appcast tests: 106 passed. Ruff formatting and lint passed. Mutable/missing immutability metadata, nonzero and nonnumeric feed expiration, and repeated busy-detach failures are covered.
+- Development app build passed; Developer ID release build and its nested signatures were independently verified. The release plist contains the committed public key, required signed-feed policy and numeric zero failure expiration, and the packaged executable loaded the framework. GitHub reports repository release immutability enabled.
 - The pinned Sparkle tools produced a signed appcast for a temporary DMG with an ephemeral test key. Both the DMG and appcast signatures verified; modifying the signed release notes caused verification to fail. The fixture was never installed or published.
 - Production feed publication and two-build install/relaunch testing on an isolated test user remain release acceptance gates. No version or server pin changed.
