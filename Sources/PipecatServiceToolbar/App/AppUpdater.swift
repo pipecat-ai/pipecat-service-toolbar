@@ -59,6 +59,14 @@ enum UpdateRelaunchAuthorization: Equatable {
     // approval is no longer usable. Its installer may still be active.
     case expired
 
+    mutating func beginPreflight() {
+        switch self {
+        case .armed: self = .expired
+        case .approved: self = .idle
+        case .idle, .expired: break
+        }
+    }
+
     mutating func approve(_ allowed: Bool) -> Bool {
         switch self {
         case .idle, .approved:
@@ -298,8 +306,10 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
         // Sparkle 2.11.0 repeats this callback on retry but sends will-relaunch
-        // only once per installer driver. A retry must rearm an expired approval here.
-        let allowed = relaunchAuthorization == .armed || authorizeRelaunch()
+        // only once per installer driver. Expire any outstanding approval before
+        // entering the modal prompt, where a delayed quit event can arrive.
+        relaunchAuthorization.beginPreflight()
+        let allowed = authorizeRelaunch()
         let approved = relaunchAuthorization.approve(allowed)
         if !approved { stagedUpdate.observeInstallerNotReported(version: availableVersion) }
         return approved

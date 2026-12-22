@@ -268,7 +268,7 @@ struct AppUpdaterTests {
                 app.updaterWillRelaunchApplication(sparkle)
                 #expect(!app.consumeRelaunchAuthorization(authenticated: false, drainInProgress: false, promptShowing: false))
                 #expect(app.updaterShouldRelaunchApplication(sparkle))
-                #expect(prompts == 1)
+                #expect(prompts == 2)
                 #expect(app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
             } else {
                 #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
@@ -290,6 +290,37 @@ struct AppUpdaterTests {
                 app.updaterDidNotFindUpdate(sparkle)
                 app.observeManualPreparation(version: "0.9.0")
                 #expect(app.relaunchMayStillOccur == allowed)
+            }
+        }
+    }
+
+    @Test func retryWithoutDeliveredQuitExpiresApprovalBeforePrompt() {
+        for retryAllowed in [false, true] {
+            for retries in [1, 2] {
+                var prompts = 0
+                var app: AppUpdater?
+                defer { app = nil }
+                app = AppUpdater(feedURL: "https://localhost/appcast.xml") {
+                    prompts += 1
+                    if prompts == 1 { return true }
+                    // A delayed helper event can arrive while the fresh prompt is being opened.
+                    #expect(app?.consumeRelaunchAuthorization(
+                        authenticated: true, drainInProgress: false, promptShowing: false) == false)
+                    return retryAllowed
+                }
+                guard let updater = app else { Issue.record("Missing test updater"); continue }
+                let sparkle = unstartedSparkle()
+                #expect(updater.updaterShouldRelaunchApplication(sparkle))
+                updater.updaterWillRelaunchApplication(sparkle)
+                for _ in 0..<retries {
+                    #expect(updater.updaterShouldRelaunchApplication(sparkle) == retryAllowed)
+                }
+                #expect(prompts == retries + 1)
+                #expect(updater.consumeRelaunchAuthorization(
+                    authenticated: true, drainInProgress: false, promptShowing: false) == retryAllowed)
+                #expect(!updater.consumeRelaunchAuthorization(
+                    authenticated: true, drainInProgress: false, promptShowing: false))
+                #expect(updater.relaunchMayStillOccur)
             }
         }
     }
@@ -366,6 +397,12 @@ struct AppUpdaterTests {
         for (state, allowed, expected) in cases {
             for willCallback in [false, true] {
                 var authorization = state
+                authorization.beginPreflight()
+                let pending: UpdateRelaunchAuthorization = switch state {
+                case .idle, .approved: .idle
+                case .armed, .expired: .expired
+                }
+                #expect(authorization == pending)
                 let approval = authorization.approve(allowed)
                 #expect(approval == allowed)
                 #expect(authorization == expected)
