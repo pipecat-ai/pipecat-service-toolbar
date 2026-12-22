@@ -126,6 +126,7 @@ def verify_app(dmg: Path, mount: Path, tag: str, build: int, key: str, team: str
             info = plistlib.load(stream)
         expected = {
             "CFBundleIdentifier": BUNDLE_ID,
+            "CFBundleExecutable": "PipecatServiceToolbar",
             "CFBundleShortVersionString": tag[1:],
             "CFBundleVersion": str(build),
             "SUFeedURL": FEED_URL,
@@ -146,6 +147,28 @@ def verify_app(dmg: Path, mount: Path, tag: str, build: int, key: str, team: str
         require(
             type(expiration) in (int, float) and expiration == 0,
             "Release bundle must set SUSignedFeedFailureExpirationInterval to numeric zero",
+        )
+        framework = app / "Contents/Frameworks/Sparkle.framework"
+        binary = framework / "Versions/Current/Sparkle"
+        require(
+            framework.is_dir()
+            and not framework.is_symlink()
+            and binary.is_file()
+            and binary.resolve().is_relative_to(framework.resolve()),
+            "Release bundle is missing the embedded Sparkle framework",
+        )
+        executable = app / "Contents/MacOS" / expected["CFBundleExecutable"]
+        linked_paths = {
+            "@rpath/Sparkle.framework/Versions/Current/Sparkle",
+            f"@rpath/Sparkle.framework/Versions/{binary.resolve().parent.name}/Sparkle",
+        }
+        require(
+            any(
+                line.split()[0] in linked_paths
+                for line in run("otool", "-L", executable).splitlines()
+                if line.strip()
+            ),
+            "Release executable has no linked Sparkle framework",
         )
     finally:
         detach_volume(mount)

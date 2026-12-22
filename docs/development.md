@@ -412,7 +412,8 @@ commit exported keys or print them. The updater's trust key is separate from the
 **Publish the feed.** Configure the repository's GitHub Pages source to GitHub Actions once. After
 publishing the stable immutable release and verifying its assets, run `just app-appcast v<version>` on the
 release Mac. This downloads the canonical DMG and its checksum from the published release, verifies
-the checksum, notarization, bundle configuration and Keychain key, and generates a signed appcast
+the checksum, notarization, bundle configuration, embedded Sparkle framework, executable linkage
+and Keychain key, and generates a signed appcast
 with embedded release notes. The release's GitHub API metadata must report `immutable: true` before
 any asset is signed. Only `updates/appcast.xml` is written, after verification of both
 signatures and the enclosure URL. Commit this file on a focused branch and merge the PR. The Pages
@@ -467,7 +468,8 @@ the old build. With clients connected, choose Install and Relaunch, decline the 
 and then quit normally. Confirm the toolbar does not relaunch. Repeat from the older fixture, approve
 the relaunch, and verify restoration of previously running services, preferences and existing model caches.
 When an authenticated updater quit is refused during an ordinary quit prompt, dismiss the prompt and
-retry. Verify the new confirmation reflects current client connections. Decline a retry and verify the
+retry. Repeat with a delayed or undelivered original quit request. Verify every retry expires earlier
+approval and the new confirmation reflects current client connections. Decline a retry and verify the
 gear menu retains the warning that the previously approved update may still install and relaunch on
 quit. Approve a retry separately and verify it drains without a second termination prompt. Verify
 that a tampered feed or archive is rejected, and that offline checks leave the current app usable.

@@ -115,8 +115,24 @@ def test_committed_key_requires_original_first_parent_key(tmp_path, monkeypatch,
         updater.publish(TAG)
 
 
-@pytest.mark.parametrize("expiration", [0, 0.0, None, False, "0", 1, -1, 1728000])
-def test_verify_app_requires_nonexpiring_signed_feed(tmp_path, monkeypatch, expiration):
+@pytest.mark.parametrize(
+    "expiration,payload,error",
+    [
+        (0, "valid", None),
+        (0.0, "valid", None),
+        *(
+            (value, "valid", "SUSignedFeedFailureExpirationInterval")
+            for value in [None, False, "0", 1, -1, 1728000]
+        ),
+        (0, "missing-framework", "Sparkle framework"),
+        (0, "missing-framework-binary", "Sparkle framework"),
+        (0, "external-framework-binary", "Sparkle framework"),
+        (0, "unlinked", "linked Sparkle"),
+    ],
+)
+def test_verify_app_requires_nonexpiring_signed_feed(
+    tmp_path, monkeypatch, expiration, payload, error
+):
     mount = tmp_path / "mounted"
     key = "A" * 43 + "="
     calls = []
@@ -126,8 +142,22 @@ def test_verify_app_requires_nonexpiring_signed_feed(tmp_path, monkeypatch, expi
         if args[:2] == ("hdiutil", "attach"):
             contents = mount / "Pipecat Service Toolbar.app/Contents"
             contents.mkdir(parents=True)
+            executable = contents / "MacOS/PipecatServiceToolbar"
+            executable.parent.mkdir()
+            executable.write_bytes(b"fixture executable")
+            if payload != "missing-framework":
+                framework = contents / "Frameworks/Sparkle.framework/Versions"
+                (framework / "B").mkdir(parents=True)
+                (framework / "Current").symlink_to("B")
+                if payload == "external-framework-binary":
+                    external = tmp_path / "external-framework"
+                    external.write_bytes(b"outside the signed application")
+                    (framework / "B/Sparkle").symlink_to(external)
+                elif payload != "missing-framework-binary":
+                    (framework / "B/Sparkle").write_bytes(b"fixture framework")
             info = {
                 "CFBundleIdentifier": updater.BUNDLE_ID,
+                "CFBundleExecutable": "PipecatServiceToolbar",
                 "CFBundleShortVersionString": TAG[1:],
                 "CFBundleVersion": "480",
                 "SUFeedURL": updater.FEED_URL,
@@ -141,12 +171,18 @@ def test_verify_app_requires_nonexpiring_signed_feed(tmp_path, monkeypatch, expi
             if expiration is not None:
                 info["SUSignedFeedFailureExpirationInterval"] = expiration
             (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        if args[:2] == ("otool", "-L"):
+            return (
+                "@rpath/Sparkle.framework/Versions/B/Sparkle (compatibility version 1.6.0)"
+                if payload != "unlinked"
+                else "/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)"
+            )
 
     monkeypatch.setattr(updater, "run", run)
-    if type(expiration) in (int, float) and expiration == 0:
+    if error is None:
         updater.verify_app(tmp_path / NAME, mount, TAG, 480, key, "ABCDE12345")
     else:
-        with pytest.raises(ValueError, match="SUSignedFeedFailureExpirationInterval"):
+        with pytest.raises(ValueError, match=error):
             updater.verify_app(tmp_path / NAME, mount, TAG, 480, key, "ABCDE12345")
     assert calls[-1][:2] == ("hdiutil", "detach")
 
