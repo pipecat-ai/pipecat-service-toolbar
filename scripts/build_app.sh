@@ -52,11 +52,7 @@ case "$SIGN_MODE" in
         [[ -z "${BUNDLE_ID:-}" ]] || die "SIGN_MODE=release refuses a BUNDLE_ID override"
         SIGN_IDENTITY="$("$SCRIPTS/resolve_release_identity.sh" "$APPLE_TEAM_ID")" || exit 1
         TIMESTAMP="--timestamp"
-        UPDATE_KEY_FILE="$MACOS_DIR/updates/public-key.txt"
-        [[ -f "$UPDATE_KEY_FILE" ]] || die "Missing updates/public-key.txt (see docs/development.md, Software updates)"
-        UPDATE_PUBLIC_KEY="$(cat "$UPDATE_KEY_FILE")"
-        [[ "$UPDATE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]] \
-            || die "updates/public-key.txt must contain a base64 Ed25519 public key"
+        UPDATE_PUBLIC_KEY="$(python3 "$SCRIPTS/publish_appcast.py" --validate-key)" || exit 1
         echo "    Developer ID identity $SIGN_IDENTITY (team $APPLE_TEAM_ID)"
         ;;
     *) die "SIGN_MODE must be dev or release (got '$SIGN_MODE')" ;;

@@ -450,11 +450,35 @@ def build_root(tmp_path: Path, bindir: Path) -> Path:
     that marks the point where the build proper starts."""
     root = tmp_path / "repo"
     (root / "scripts/lib").mkdir(parents=True)
-    for rel in ("build_app.sh", "resolve_release_identity.sh", "lib/release_env.sh"):
+    for rel in (
+        "build_app.sh",
+        "resolve_release_identity.sh",
+        "lib/release_env.sh",
+        "publish_appcast.py",
+    ):
         shutil.copy(SCRIPTS / rel, root / "scripts" / rel)
         (root / "scripts" / rel).chmod(0o755)
     (root / "updates").mkdir()
     (root / "updates/public-key.txt").write_text("A" * 43 + "=\n")
+    subprocess.run(["git", "init", "-q", root], check=True)
+    subprocess.run(["git", "-C", root, "add", "updates/public-key.txt"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            root,
+            "-c",
+            "user.name=Test Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "Initial public key",
+        ],
+        check=True,
+    )
     _stub(bindir, "uv", "echo BUILD_STARTED; exit 99\n")
     return root
 
@@ -544,6 +568,13 @@ def test_release_preflight_refuses_missing_or_invalid_update_key(build_root, bin
     r = _build(build_root, bindir, tmp_path, SIGN_MODE="release", APPLE_TEAM_ID=TEAM)
     assert not _started(r)
     assert "updates/public-key.txt" in r.stderr
+
+
+def test_release_preflight_rejects_replacement_key(build_root, bindir, tmp_path):
+    (build_root / "updates/public-key.txt").write_text("B" + "A" * 42 + "=\n")
+    r = _build(build_root, bindir, tmp_path, SIGN_MODE="release", APPLE_TEAM_ID=TEAM)
+    assert not _started(r)
+    assert "differs from the original committed key" in r.stderr
 
 
 def test_sign_modes_pick_the_timestamp_and_release_verifies():

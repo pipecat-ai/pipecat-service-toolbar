@@ -203,9 +203,28 @@ def verify_signature(data: bytes, signature: bytes, key: bytes) -> None:
 
 
 def committed_key() -> bytes:
-    key = base64.b64decode((ROOT / "updates/public-key.txt").read_text().strip(), validate=True)
-    if len(key) != 32:
-        raise RuntimeError("Invalid committed update key")
+    path = "updates/public-key.txt"
+    encoded = (ROOT / path).read_text().strip()
+    try:
+        key = base64.b64decode(encoded, validate=True)
+    except ValueError as exc:
+        raise ValueError(f"Invalid {path}: expected a canonical Ed25519 public key") from exc
+    require(
+        len(key) == 32 and base64.b64encode(key).decode() == encoded,
+        f"Invalid {path}: expected a canonical Ed25519 public key",
+    )
+    git = ["git", "-C", ROOT]
+    require(
+        subprocess.check_output([*git, "rev-parse", "--is-shallow-repository"], text=True).strip()
+        == "false",
+        "Full Git history is required to verify update key continuity",
+    )
+    revisions = subprocess.check_output(
+        [*git, "log", "--first-parent", "--reverse", "--format=%H", "--", path], text=True
+    ).splitlines()
+    require(bool(revisions), f"{path} must be committed before building a release")
+    original = subprocess.check_output([*git, "show", f"{revisions[0]}:{path}"], text=True).strip()
+    require(encoded == original, "Update public key differs from the original committed key")
     return key
 
 
@@ -309,11 +328,12 @@ def validate_deployment() -> None:
     verify_release_metadata(metadata, release)
     # Each merge contributes its first-parent tree. Only authenticated canonical
     # feeds count, even if their immutable release was subsequently removed.
-    history = run("git", "log", "--first-parent", "--format=%H", "--", "updates/appcast.xml")
+    git = ["git", "-C", ROOT]
+    history = run(*git, "log", "--first-parent", "--format=%H", "--", "updates/appcast.xml")
     for revision in history.splitlines():
-        entry = run("git", "ls-tree", revision, "--", "updates/appcast.xml")
+        entry = run(*git, "ls-tree", revision, "--", "updates/appcast.xml")
         if entry:
-            previous = subprocess.check_output(["git", "show", f"{revision}:updates/appcast.xml"])
+            previous = subprocess.check_output([*git, "show", f"{revision}:updates/appcast.xml"])
             require_deployable(candidate, build, previous, key)
     published = live_feed()
     if published is not None:
@@ -386,6 +406,7 @@ def publish(tag: str) -> None:
         descriptor = os.open(FEED.parent, os.O_RDONLY)
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
+            require(committed_key() == public_key, "Update public key changed during publication")
             if FEED.exists():
                 require_newer_build(build, FEED.read_bytes(), public_key)
             published = live_feed()
@@ -399,11 +420,15 @@ def publish(tag: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--validate-deployment", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--validate-deployment", action="store_true")
+    mode.add_argument("--validate-key", action="store_true")
     parser.add_argument("tag", nargs="?", help="Published stable release tag, e.g. v0.8.0")
     args = parser.parse_args()
     try:
-        if args.validate_deployment:
+        if args.validate_key:
+            print(base64.b64encode(committed_key()).decode())
+        elif args.validate_deployment:
             validate_deployment()
         elif args.tag:
             publish(args.tag)

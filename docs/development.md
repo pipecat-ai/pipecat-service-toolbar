@@ -415,7 +415,9 @@ signatures and the enclosure URL. Commit this file on a focused branch and merge
 workflow deploys the exact signed bytes from the current `main`, including on reruns. It checks
 the candidate against the committed Ed25519 public key, canonical release metadata and asset length.
 The publisher and Pages use OpenSSL 3 or later for public-key verification (install it on the release
-Mac if needed). Only authenticated canonical prior first-parent feed revisions and the currently served
+Mac if needed). Release builds, publication and deployment require full Git history and the public
+key from its first committed first-parent revision. Rotation requires a separately reviewed migration.
+Only authenticated canonical prior first-parent feed revisions and the currently served
 feed constrain build progression; invalid prior bytes can be replaced. An identical signed same-build
 replay is allowed by Pages. The first published
 feed may have no previous public feed (HTTP 404). Confirm the public feed matches the committed
@@ -423,14 +425,17 @@ file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequ
 advertise a higher build number.
 
 **Acceptance before first publication.** On an isolated test Mac or separate test user, create a scratch
-clone and private HTTPS static-file origin trusted by that test user. Use a unique test Keychain
+source tree from `git archive HEAD` in a new directory and a private HTTPS static-file origin trusted by that test user. Use a unique test Keychain
 account (for example, `ai.pipecat.ServiceToolbar.fixture`) and never import the production update key.
-In the scratch clone, run `swift package resolve` and set `TOOLS="$PWD/.build/artifacts/sparkle/Sparkle/bin"`.
+In the scratch tree, run `swift package resolve` and set `TOOLS="$PWD/.build/artifacts/sparkle/Sparkle/bin"`.
 Generate the fixture key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture`,
 then write its public key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture -p
 > updates/public-key.txt`. Replace the hardcoded `SUFeedURL` in the scratch copy of
 `scripts/build_app.sh` with the HTTPS test origin's `appcast.xml`. Keep the remaining trust settings
 and bundle ID intact.
+Initialize a new fixture-only Git repository in the scratch tree and commit the fixture public key
+as its first key revision before building. This gives the release preflight an isolated signing-key
+history.
 
 Set two successive versions and increasing build numbers in the scratch clone's `app-version.json`.
 For each, run `SIGN_MODE=release just app-build` with the test user's authorized Developer ID setup,
@@ -449,7 +454,9 @@ the test origin. Run `"$TOOLS/sign_update" --account ai.pipecat.ServiceToolbar.f
 With the two signed fixture builds and test feed available, check manual install/relaunch, automatic
 install on ordinary quit, disable future automatic downloads after staging an update, explicitly skip
 the prepared update, observe the unconfirmed cancellation warning, and verify whether quitting keeps
-the old build. Cancel the connected-client confirmation, retry after disconnecting, and verify restoration of previously running services, preferences and existing model caches. Verify
+the old build. With clients connected, choose Install and Relaunch, decline the toolbar's confirmation,
+and then quit normally. Confirm the toolbar does not relaunch. Repeat from the older fixture, approve
+the relaunch, and verify restoration of previously running services, preferences and existing model caches. Verify
 that a tampered feed or archive is rejected, and that offline checks leave the current app usable.
 Use an isolated test key/feed and app state. Never replace a real installed Toolbar or publish test
 builds to the production feed for this check.

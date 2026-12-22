@@ -62,6 +62,59 @@ def test_refuses_release_without_immutability_metadata():
         updater.release_asset(metadata, TAG)
 
 
+@pytest.mark.parametrize(
+    "replacement", ["unchanged", "worktree", "committed", "removed", "shallow"]
+)
+def test_committed_key_requires_original_first_parent_key(tmp_path, monkeypatch, replacement):
+    root = tmp_path / "repo"
+    root.mkdir()
+    key_file = root / "updates/public-key.txt"
+    key_file.parent.mkdir()
+    original = b"a" * 32
+    key_file.write_text(base64.b64encode(original).decode() + "\n")
+    git = [
+        "git",
+        "-C",
+        root,
+        "-c",
+        "user.name=Test Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+    ]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "updates/public-key.txt"], check=True)
+    subprocess.run([*git, "commit", "-qm", "Original key"], check=True)
+    monkeypatch.setattr(updater, "ROOT", root)
+    if replacement == "unchanged":
+        assert updater.committed_key() == original
+        return
+    if replacement == "shallow":
+        clone = tmp_path / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth=1", root.as_uri(), clone], check=True)
+        monkeypatch.setattr(updater, "ROOT", clone)
+        with pytest.raises(ValueError, match="Full Git history"):
+            updater.committed_key()
+        return
+    if replacement == "removed":
+        key_file.unlink()
+        with pytest.raises(FileNotFoundError):
+            updater.committed_key()
+        return
+    key_file.write_text(base64.b64encode(b"b" * 32).decode() + "\n")
+    if replacement == "committed":
+        subprocess.run([*git, "commit", "-qam", "Replacement key"], check=True)
+    with pytest.raises(ValueError, match="differs from the original committed key"):
+        updater.committed_key()
+    with pytest.raises(ValueError, match="differs from the original committed key"):
+        updater.validate_deployment()
+    monkeypatch.setenv("APPLE_TEAM_ID", "ABCDE12345")
+    monkeypatch.setattr(updater, "openssl_command", lambda: "openssl")
+    with pytest.raises(ValueError, match="differs from the original committed key"):
+        updater.publish(TAG)
+
+
 @pytest.mark.parametrize("expiration", [0, 0.0, None, False, "0", 1, -1, 1728000])
 def test_verify_app_requires_nonexpiring_signed_feed(tmp_path, monkeypatch, expiration):
     mount = tmp_path / "mounted"
@@ -461,6 +514,7 @@ def test_validate_deployment_checks_history_and_live_feed(
     feed = tmp_path / "updates/appcast.xml"
     feed.parent.mkdir()
     monkeypatch.setattr(updater, "FEED", feed)
+    monkeypatch.setattr(updater, "ROOT", tmp_path)
 
     def feed_data(number):
         if number == "malformed":
