@@ -40,12 +40,13 @@ The long hexadecimal value must equal the one in the `.sha256` file.
 Open the toolbar's gear menu and choose **Check for Updates…** or **Update Available…**. The update
 dialog shows release notes and offers to install and relaunch. Automatic checks are enabled by default.
 You can opt into **Automatically download future updates (install on quit)** in the gear menu.
-Downloaded updates are prepared in the background and installed when you quit normally.
+Automatic downloads are prepared in the background and installed when you quit normally.
 
 The gear menu shows when an update is ready to install on quit. Turning off automatic downloads
 affects future downloads; an update already being prepared or ready to install can still install on quit.
-To cancel a prepared update, choose **Review or Skip Update…**, then **Skip This Version** in Sparkle's
-update dialog. Sparkle does not confirm that the external installer canceled, so the gear menu warns
+Choose **Review Update…** to return to Sparkle's update dialog. A manually prepared update may still
+be showing the Ready to Install window, which offers Install and Relaunch. When Sparkle offers
+**Skip This Version**, you can request cancellation. Sparkle does not confirm that the external installer canceled, so the gear menu warns
 that cancellation is unconfirmed and the update may still install on quit. If a later check no longer
 reports the prepared installer, the normal update action returns, with a warning that the previous
 installer may still be active because the installer probe may have timed out. When you choose to relaunch,

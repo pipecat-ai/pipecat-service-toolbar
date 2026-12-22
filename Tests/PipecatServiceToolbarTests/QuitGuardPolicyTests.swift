@@ -24,25 +24,33 @@ import Testing
     }
 
     @Test func updateRelaunchApprovalPreservesQuitGuardPrecedence() {
-        for authorized in [false, true] {
-            for systemQuit in [false, true] {
-                for draining in [false, true] {
-                    for showingPrompt in [false, true] {
-                        var probes = 0
-                        let decision = QuitGuardPolicy.decide(
-                            counts: { probes += 1; return [.tone: .known(1)] },
-                            systemQuit: systemQuit, drainInProgress: draining,
-                            promptShowing: showingPrompt, relaunchAuthorized: authorized)
-                        if draining {
-                            #expect(decision == .proceedNow)
-                        } else if showingPrompt {
-                            #expect(decision == .cancel)
-                        } else if systemQuit || authorized {
-                            #expect(decision == .proceedAfterShutdown)
-                        } else {
-                            #expect(Self.isConfirm(decision))
+        for sparkleQuit in [false, true] {
+            for authorized in [false, true] {
+                for systemQuit in [false, true] {
+                    for draining in [false, true] {
+                        for showingPrompt in [false, true] {
+                            for count in [ClientCount.known(0), .known(1), .unknown, .ownershipChanged] {
+                                var probes = 0
+                                let decision = QuitGuardPolicy.decide(
+                                    counts: { probes += 1; return [.tone: count] },
+                                    systemQuit: systemQuit, drainInProgress: draining,
+                                    promptShowing: showingPrompt, relaunchAuthorized: authorized, sparkleQuit: sparkleQuit)
+                                if draining {
+                                    #expect(decision == (sparkleQuit ? .cancel : .proceedNow))
+                                } else if showingPrompt {
+                                    #expect(decision == .cancel)
+                                } else if systemQuit || (sparkleQuit && authorized) {
+                                    #expect(decision == .proceedAfterShutdown)
+                                } else if sparkleQuit {
+                                    #expect(decision == .cancel)
+                                } else if count == .known(0) {
+                                    #expect(decision == .proceedAfterShutdown)
+                                } else {
+                                    #expect(Self.isConfirm(decision))
+                                }
+                                #expect(probes == (draining || showingPrompt || systemQuit || sparkleQuit ? 0 : 1))
+                            }
                         }
-                        #expect(probes == (draining || showingPrompt || systemQuit || authorized ? 0 : 1))
                     }
                 }
             }

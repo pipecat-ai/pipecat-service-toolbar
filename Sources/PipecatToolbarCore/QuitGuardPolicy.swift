@@ -44,7 +44,8 @@ public enum QuitGuardPolicy {
         ports.mapValues { byPort[$0] ?? .unknown }
     }
 
-    /// Arms, first match wins: drain in progress, prompt showing, system quit or authorized update, any client or
+    /// Arms, first match wins: drain in progress (ordinary repeats may force quit),
+    /// prompt showing, system quit or authorized update, unauthorized Sparkle quit, any client or
     /// unknown count, otherwise no clients. `counts` is keyed by service, owned servers only. It
     /// is a closure the policy calls at most once, and only when no earlier arm has decided, so the
     /// caller's (blocking) lsof probe never runs for a drain, a showing prompt or an already authorized quit:
@@ -54,11 +55,13 @@ public enum QuitGuardPolicy {
         systemQuit: Bool,
         drainInProgress: Bool,
         promptShowing: Bool,
-        relaunchAuthorized: Bool = false
+        relaunchAuthorized: Bool = false,
+        sparkleQuit: Bool = false
     ) -> QuitGuardDecision {
-        if drainInProgress { return .proceedNow }
+        if drainInProgress { return sparkleQuit ? .cancel : .proceedNow }
         if promptShowing { return .cancel }
-        if systemQuit || relaunchAuthorized { return .proceedAfterShutdown }
+        if systemQuit || (sparkleQuit && relaunchAuthorized) { return .proceedAfterShutdown }
+        if sparkleQuit { return .cancel }
         let busy = counts().filter { $0.value != .known(0) }
         if busy.isEmpty { return .proceedAfterShutdown }
         return .confirm(prompt(busy))

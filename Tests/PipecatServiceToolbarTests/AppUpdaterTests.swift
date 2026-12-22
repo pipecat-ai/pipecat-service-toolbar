@@ -1,9 +1,12 @@
+import AppKit
 import Foundation
 import Testing
 @testable import PipecatServiceToolbar
 import PipecatToolbarCore
 
 #if !TOOLBAR_TESTER_BUILD
+import Sparkle
+import Security
 @MainActor
 struct AppUpdaterTests {
     private var releaseSettings: [String: Any] {
@@ -57,6 +60,7 @@ struct AppUpdaterTests {
 
     @Test func stagedUpdateTransitions() {
         let version = "0.8.0"
+        let versions = [version, "0.9.0"]
         let states: [StagedAppUpdate] = [.none, .ready(version), .skipping(version), .skipUnconfirmed(version), .installRequested(version), .installerNotReported(version)]
         for state in states {
             var staged = state
@@ -67,20 +71,22 @@ struct AppUpdaterTests {
             staged.observeInstallerNotReported()
             #expect(staged == (state == .none ? .none : .installerNotReported(version)))
 
-            for prepared in [false, true] {
-                staged = state
-                staged.requestInstall(version: version, prepared: prepared)
-                #expect(staged == (prepared ? .installRequested(version) : state))
+            for newVersion in versions {
+                for prepared in [false, true] {
+                    staged = state
+                    staged.requestInstall(version: newVersion, prepared: prepared)
+                    #expect(staged == (prepared ? .installRequested(newVersion) : state))
 
-                staged = state
-                staged.requestSkip(version: version, prepared: prepared)
-                #expect(staged == (prepared ? .skipping(version) : state))
+                    staged = state
+                    staged.requestSkip(version: newVersion, prepared: prepared)
+                    #expect(staged == (prepared ? .skipping(newVersion) : state))
 
-                staged = state
-                staged.observeUpdate(version: version, prepared: prepared)
-                let expected: StagedAppUpdate = prepared ? .ready(version) :
-                    (state == .none ? .none : .installerNotReported(version))
-                #expect(staged == expected)
+                    staged = state
+                    staged.observeUpdate(version: newVersion, prepared: prepared)
+                    let expected: StagedAppUpdate = prepared ? .ready(newVersion) :
+                        (state == .none ? .none : .installerNotReported(version))
+                    #expect(staged == expected)
+                }
             }
         }
     }
@@ -101,17 +107,138 @@ struct AppUpdaterTests {
         }
     }
 
+    @Test func manualPreparationHasAnObservingStandardDriver() {
+        #expect(NSClassFromString("ToolbarUpdateUserDriver") != nil)
+        for name in ["showUpdateFoundWithAppcastItem:state:reply:", "showReadyToInstallAndRelaunch:"] {
+            let selector = NSSelectorFromString(name)
+            let original = class_getInstanceMethod(SPUStandardUserDriver.self, selector)
+            #expect(original != nil)
+            #expect(class_getInstanceMethod(ToolbarUpdateUserDriver.self, selector) != original)
+        }
+    }
+
+    private func unstartedSparkle() -> SPUUpdater {
+        SPUUpdater(
+            hostBundle: .main, applicationBundle: .main,
+            userDriver: SPUStandardUserDriver(hostBundle: .main, delegate: nil), delegate: nil)
+    }
+
+    @Test func manualPreparationSurfacesVersionAndRetainsUncertaintyOnFailure() {
+        let app = AppUpdater { false }
+        let sparkle = unstartedSparkle()
+        app.observeManualPreparation(version: "0.8.0")
+        #expect(app.availableVersion == "0.8.0")
+        #expect(app.stagedUpdate == .ready("0.8.0"))
+        app.updater(sparkle, didAbortWithError: URLError(.timedOut))
+        #expect(app.availableVersion == nil)
+        #expect(app.stagedUpdate == .installerNotReported("0.8.0"))
+        app.observeManualPreparation(version: "0.9.0")
+        #expect(app.availableVersion == "0.9.0")
+        #expect(app.stagedUpdate == .ready("0.9.0"))
+        app.updaterDidNotFindUpdate(sparkle)
+        #expect(app.availableVersion == nil)
+        #expect(app.stagedUpdate == .installerNotReported("0.9.0"))
+    }
+
+    @Test func authorizationIsConsumedOnlyForAuthenticatedUnblockedQuit() {
+        for state in [UpdateRelaunchAuthorization.idle, .approved, .armed] {
+            for authenticated in [false, true] {
+                for draining in [false, true] {
+                    for prompting in [false, true] {
+                        var authorization = state
+                        let consumed = authorization.consume(
+                            authenticated: authenticated, drainInProgress: draining, promptShowing: prompting)
+                        let expected = state == .armed && authenticated && !draining && !prompting
+                        #expect(consumed == expected)
+                        #expect(authorization == (expected ? .idle : state))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func preflightApprovalAndRetryFollowSparkleDelegateSequence() {
+        for allowed in [false, true] {
+            var prompts = 0
+            let app = AppUpdater { prompts += 1; return allowed }
+            let sparkle = unstartedSparkle()
+            app.observeManualPreparation(version: "0.8.0")
+            #expect(app.updaterShouldRelaunchApplication(sparkle) == allowed)
+            app.updaterWillRelaunchApplication(sparkle)
+            #expect(!app.consumeRelaunchAuthorization(authenticated: false, drainInProgress: false, promptShowing: false))
+            if allowed {
+                #expect(app.updaterShouldRelaunchApplication(sparkle))
+                #expect(prompts == 1)
+                #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: true))
+                #expect(app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+            } else {
+                #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+                #expect(app.stagedUpdate == .installerNotReported("0.8.0"))
+            }
+            // A subsequent cycle cannot inherit an earlier approval.
+            _ = app.updaterShouldRelaunchApplication(sparkle)
+            app.updaterWillRelaunchApplication(sparkle)
+            app.updater(sparkle, didFinishUpdateCycleFor: .updates, error: nil)
+            #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+            _ = app.updaterShouldRelaunchApplication(sparkle)
+            app.updaterWillRelaunchApplication(sparkle)
+            app.updater(sparkle, didAbortWithError: URLError(.timedOut))
+            #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+        }
+    }
+
+    @Test func senderIdentityRequiresValidAuditTokenAndMatchingCode() throws {
+        var token = audit_token_t()
+        var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &token) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
+            }
+        }
+        try #require(result == KERN_SUCCESS)
+        let tokenData = withUnsafeBytes(of: token) { Data($0) }
+        var ownCode: SecCode?
+        try #require(SecCodeCopySelf([], &ownCode) == errSecSuccess)
+        let code = try #require(ownCode)
+        var staticCode: SecStaticCode?
+        try #require(SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess)
+        var path: CFURL?
+        try #require(SecCodeCopyPath(try #require(staticCode), [], &path) == errSecSuccess)
+        let url = try #require(path) as URL
+        #expect(SparkleQuitSender.matchesHelper(token: tokenData, helperURL: url))
+        #expect(!SparkleQuitSender.matchesHelper(token: tokenData, helperURL: URL(filePath: "/usr/bin/true")))
+        #expect(!SparkleQuitSender.matchesHelper(token: tokenData, helperURL: URL(filePath: "/nonexistent")))
+        #expect(!SparkleQuitSender.matchesHelper(token: Data(), helperURL: url))
+        #expect(!SparkleQuitSender.matchesHelper(token: Data(repeating: 0, count: tokenData.count), helperURL: url))
+        #expect(!SparkleQuitSender.isAuthenticated(nil, helperURL: url))
+        let event = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        #expect(!SparkleQuitSender.isAuthenticated(event, helperURL: url))
+    }
+
+    @Test func retryPreservesArmedRelaunchAuthorization() {
+        var authorization = UpdateRelaunchAuthorization.idle
+        let first = authorization.approve(true)
+        #expect(first)
+        authorization.arm()
+        let retry = authorization.approve(true)
+        #expect(retry)
+        let consumed = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
+        #expect(consumed)
+    }
+
     @Test func relaunchAuthorizationRequiresApprovalAndArmsOnce() {
         for allowed in [false, true] {
             var authorization = UpdateRelaunchAuthorization.idle
             let approved = authorization.approve(allowed)
             #expect(approved == allowed)
-            let beforeArm = authorization.consume()
+            let beforeArm = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
             #expect(!beforeArm)
             authorization.arm()
-            let consumed = authorization.consume()
+            let consumed = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
             #expect(consumed == allowed)
-            let repeated = authorization.consume()
+            let repeated = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
             #expect(!repeated)
         }
         for state in [UpdateRelaunchAuthorization.idle, .approved, .armed] {
@@ -119,7 +246,7 @@ struct AppUpdaterTests {
             let approved = authorization.approve(false)
             #expect(!approved)
             authorization.arm()
-            let consumed = authorization.consume()
+            let consumed = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
             #expect(!consumed)
         }
     }
@@ -141,7 +268,7 @@ struct AppUpdaterTests {
         #expect(!approved)
         let decision = QuitGuardPolicy.decide(
             counts: { [.tone: .known(1)] }, systemQuit: false, drainInProgress: false,
-            promptShowing: false, relaunchAuthorized: authorization.consume())
+            promptShowing: false, relaunchAuthorized: authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false))
         if case .confirm = decision {
             // The ordinary quit still protects connected clients.
         } else {

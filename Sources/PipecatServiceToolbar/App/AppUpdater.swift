@@ -1,8 +1,10 @@
 import AppKit
 import Combine
 import CoreFoundation
+import PipecatToolbarCore
 #if !TOOLBAR_TESTER_BUILD
 import Sparkle
+import Security
 
 /// Sparkle's download preference schedules future work. A prepared installer has
 /// its own lifecycle and survives changes to that preference.
@@ -55,7 +57,8 @@ enum UpdateRelaunchAuthorization: Equatable {
     case armed
 
     mutating func approve(_ allowed: Bool) -> Bool {
-        self = allowed ? .approved : .idle
+        if !allowed { self = .idle }
+        else if self == .idle { self = .approved }
         return allowed
     }
 
@@ -63,10 +66,62 @@ enum UpdateRelaunchAuthorization: Equatable {
         if self == .approved { self = .armed }
     }
 
-    mutating func consume() -> Bool {
-        guard self == .armed else { return false }
+    mutating func consume(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool) -> Bool {
+        guard authenticated, !drainInProgress, !promptShowing, self == .armed else { return false }
         self = .idle
         return true
+    }
+}
+
+@objc(ToolbarUpdateUserDriver)
+@MainActor
+final class ToolbarUpdateUserDriver: SPUStandardUserDriver {
+    var preparationCompleted: ((String) -> Void)?
+    private var displayedVersion: String?
+
+    override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        displayedVersion = appcastItem.displayVersionString
+        super.showUpdateFound(with: appcastItem, state: state, reply: reply)
+    }
+
+    override func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        if let displayedVersion { preparationCompleted?(displayedVersion) }
+        super.showReady(toInstallAndRelaunch: reply)
+    }
+
+    override func dismissUpdateInstallation() {
+        displayedVersion = nil
+        super.dismissUpdateInstallation()
+    }
+}
+
+@MainActor
+enum SparkleQuitSender {
+    static func isAuthenticated(_ event: NSAppleEventDescriptor?, helperURL: URL?) -> Bool {
+        guard let event, event.eventClass == AEEventClass(kCoreEventClass),
+            event.eventID == AEEventID(kAEQuitApplication),
+            let descriptor = event.attributeDescriptor(forKeyword: AEKeyword(keyActualSenderAuditToken))
+                ?? event.attributeDescriptor(forKeyword: AEKeyword(keySenderAuditTokenAttr)),
+            descriptor.descriptorType == DescType(typeAuditToken), let helperURL
+        else { return false }
+        return matchesHelper(token: descriptor.data, helperURL: helperURL)
+    }
+
+    static func matchesHelper(token: Data, helperURL: URL) -> Bool {
+        guard token.count == MemoryLayout<audit_token_t>.size else { return false }
+        var helper: SecStaticCode?
+        var requirement: SecRequirement?
+        var sender: SecCode?
+        // Sparkle runs a cached copy of Updater.app. Its code requirement
+        // identifies the signed helper independently of the cache path.
+        guard SecStaticCodeCreateWithPath(helperURL as CFURL, [], &helper) == errSecSuccess,
+            let helper,
+            SecCodeCopyDesignatedRequirement(helper, [], &requirement) == errSecSuccess,
+            let requirement,
+            SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: token] as CFDictionary, [], &sender) == errSecSuccess,
+            let sender
+        else { return false }
+        return SecCodeCheckValidity(sender, [], requirement) == errSecSuccess
     }
 }
 
@@ -76,8 +131,14 @@ enum UpdateRelaunchAuthorization: Equatable {
 final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
     private let authorizeRelaunch: @MainActor () -> Bool
     private var relaunchAuthorization: UpdateRelaunchAuthorization = .idle
-    private lazy var controller = SPUStandardUpdaterController(
-        startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
+    private lazy var driver: ToolbarUpdateUserDriver = {
+        let driver = ToolbarUpdateUserDriver(hostBundle: .main, delegate: self)
+        driver.preparationCompleted = { [weak self] version in
+            self?.observeManualPreparation(version: version)
+        }
+        return driver
+    }()
+    private lazy var updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
     @Published private(set) var canCheckForUpdates = false
     @Published private(set) var automaticChecks = false
     @Published private(set) var automaticDownloads = false
@@ -86,14 +147,30 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 
     static func configured(authorizeRelaunch: @escaping @MainActor () -> Bool) -> AppUpdater? {
         guard isConfigured(Bundle.main.infoDictionary ?? [:]) else { return nil }
-        return AppUpdater(authorizeRelaunch: authorizeRelaunch)
+        let appUpdater = AppUpdater(authorizeRelaunch: authorizeRelaunch)
+        do {
+            try appUpdater.updater.start()
+        } catch {
+            Log.app.error("Updater failed to start: \(error.localizedDescription, privacy: .public)")
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                let alert = NSAlert()
+                alert.messageText = "Unable to Check for Updates"
+                alert.informativeText = "The updater failed to start. Verify you have the latest version of Pipecat Service Toolbar and contact the developer if the issue persists. Check the Console logs for more information."
+                alert.runModal()
+            }
+            return nil
+        }
+        appUpdater.observePreferences()
+        return appUpdater
     }
 
-    private init(authorizeRelaunch: @escaping @MainActor () -> Bool) {
+    init(authorizeRelaunch: @escaping @MainActor () -> Bool) {
         self.authorizeRelaunch = authorizeRelaunch
         super.init()
-        controller.startUpdater()
-        let updater = controller.updater
+    }
+
+    private func observePreferences() {
         updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheckForUpdates)
         updater.publisher(for: \.automaticallyChecksForUpdates).assign(to: &$automaticChecks)
         updater.publisher(for: \.automaticallyDownloadsUpdates).assign(to: &$automaticDownloads)
@@ -119,21 +196,31 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     func checkForUpdates() {
         guard canCheckForUpdates else { return }
         NSApp.activate()
-        controller.checkForUpdates(nil)
+        updater.checkForUpdates()
     }
 
     func setAutomaticChecks(_ enabled: Bool) {
-        controller.updater.automaticallyChecksForUpdates = enabled
+        updater.automaticallyChecksForUpdates = enabled
     }
 
     func setAutomaticDownloads(_ enabled: Bool) {
         // This setting affects future downloads. A prepared installer is still
         // scheduled for quit; review and skip it through Sparkle's update alert.
-        controller.updater.automaticallyDownloadsUpdates = enabled
+        updater.automaticallyDownloadsUpdates = enabled
     }
 
-    func consumeRelaunchAuthorization() -> Bool {
-        relaunchAuthorization.consume()
+    func isSparkleQuit(_ event: NSAppleEventDescriptor?) -> Bool {
+        SparkleQuitSender.isAuthenticated(event, helperURL: Bundle.main.privateFrameworksURL?
+            .appendingPathComponent("Sparkle.framework/Versions/Current/Updater.app"))
+    }
+
+    func consumeRelaunchAuthorization(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool) -> Bool {
+        relaunchAuthorization.consume(authenticated: authenticated, drainInProgress: drainInProgress, promptShowing: promptShowing)
+    }
+
+    func observeManualPreparation(version: String) {
+        availableVersion = version
+        stagedUpdate.observeUpdate(version: version, prepared: true)
     }
 
     func updater(
@@ -152,6 +239,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         // A negative installer probe can also mean timeout. The standard user
         // driver invokes this on the main thread.
         MainActor.assumeIsolated {
+            availableVersion = update.displayVersionString
             stagedUpdate.observeUpdate(version: update.displayVersionString, prepared: state.stage == .installing)
         }
     }
@@ -184,7 +272,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
         // Sparkle 2.11.0 consults this before sending its stage-two relaunch
         // request. Returning false aborts the session without arming relaunch.
-        let allowed = authorizeRelaunch()
+        let allowed = relaunchAuthorization == .armed || authorizeRelaunch()
         let approved = relaunchAuthorization.approve(allowed)
         if !approved { stagedUpdate.observeInstallerNotReported(version: availableVersion) }
         return approved
@@ -208,6 +296,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 @MainActor
 final class AppUpdater {
     static func configured(authorizeRelaunch: @escaping @MainActor () -> Bool) -> AppUpdater? { nil }
-    func consumeRelaunchAuthorization() -> Bool { false }
+    func isSparkleQuit(_ event: NSAppleEventDescriptor?) -> Bool { false }
+    func consumeRelaunchAuthorization(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool) -> Bool { false }
 }
 #endif

@@ -125,14 +125,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let reason = Self.currentQuitReason()
         let reasonText = QuitReason.text(reason)
         let systemQuit = QuitReason.isSystemQuit(code: reason, powerOffSeen: powerOffSeen)
-        // `QuitGuardPolicy` owns the arm order (a second quit while the drain runs ends the app at
-        // once, the way out of a stuck drain; a terminate while the prompt shows is refused; a
-        // system quit is never blocked). It calls the `counts` closure (`clientCounts()`, the
-        // blocking lsof) only when none of those has decided.
+        let sparkleQuit = model.updater?.isSparkleQuit(NSAppleEventManager.shared().currentAppleEvent) ?? false
+        let relaunchAuthorized = model.updater?.consumeRelaunchAuthorization(
+            authenticated: sparkleQuit, drainInProgress: terminateReplyPending, promptShowing: promptShowing) ?? false
         let decision = QuitGuardPolicy.decide(
             counts: { clientCounts() }, systemQuit: systemQuit, drainInProgress: terminateReplyPending,
-            promptShowing: promptShowing,
-            relaunchAuthorized: model.updater?.consumeRelaunchAuthorization() ?? false)
+            promptShowing: promptShowing, relaunchAuthorized: relaunchAuthorized, sparkleQuit: sparkleQuit)
         Log.app.info(
             "terminate: \(String(describing: decision), privacy: .public) (reason \(reasonText, privacy: .public), system \(systemQuit, privacy: .public))"
         )

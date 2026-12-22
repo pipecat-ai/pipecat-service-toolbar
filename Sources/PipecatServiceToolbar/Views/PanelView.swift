@@ -787,7 +787,7 @@ private struct UpdateMenuItems: View {
             .disabled(!updater.canCheckForUpdates)
         case .ready(let version):
             Text("Update \(version) will install on quit")
-            Button("Review or Skip Update…") { updater.checkForUpdates() }
+            Button("Review Update…") { updater.checkForUpdates() }
                 .disabled(!updater.canCheckForUpdates)
         case .installRequested(let version):
             Text("Update \(version) may install on quit")

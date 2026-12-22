@@ -333,7 +333,8 @@ and each service's state. The
 retried.
 
 **Quit guard.** `applicationShouldTerminate` decides synchronously through
-`QuitGuardPolicy.decide`: a drain in progress terminates now; a prompt already showing
+`QuitGuardPolicy.decide`: a repeated ordinary quit during a drain terminates now; a Sparkle
+quit during a drain is refused; a prompt already showing
 answers cancel; a system-initiated quit and the no-client case proceed after the
 shutdown; otherwise it asks (Quit anyway / Cancel). An unknown count asks. The ask carries
 the whole `QuitPrompt` (title, one line per busy service, closing sentence), so the app only
@@ -342,7 +343,11 @@ system-initiated when `QuitReason` says so for the Apple Event's reason code, or
 `willPowerOffNotification` flag is set (the app sets it synchronously on the main queue, so
 a terminate in the same turn sees it, and begins the quit in that same turn). The delegate passes its real drain, prompt and
 system-quit state to `decide`, which evaluates the blocking `lsof` count only when none of
-those arms has already decided.
+those arms has already decided. Sparkle's relaunch approval is armed only after user confirmation
+and recognized only for a quit Apple Event whose OS audit token identifies the signed embedded
+Sparkle updater helper. Ordinary quits continue through the client guard. The standard Sparkle
+driver also reports manual preparation to the gear menu before the installation/relaunch button
+is pressed.
 
 **Counting.** `PortProbe.clientCounts` runs one bounded `lsof` call. `ConnectionCount` reads
 its output. Per owned port, it counts server-side rows. The server-side mirrors of the app's
