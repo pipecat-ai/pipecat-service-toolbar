@@ -134,11 +134,16 @@ if [[ "$TOOLBAR_TESTER_BUILD" == 0 ]]; then
     done
 fi
 ENTITLEMENTS="$SCRIPTS/PipecatServiceToolbar.entitlements"
-if [[ "$TOOLBAR_TESTER_BUILD" == 0 && "$SIGN_MODE" == dev ]] && codesign -dvv "$FRAMEWORK" 2>&1 | grep -qx 'TeamIdentifier=not set'; then
-    # Ad-hoc and self-signed development builds have no Developer ID TeamIdentifier.
-    ENTITLEMENTS="$WORK/dev.entitlements"
-    cp "$SCRIPTS/PipecatServiceToolbar.entitlements" "$ENTITLEMENTS"
-    /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$ENTITLEMENTS"
+if [[ "$TOOLBAR_TESTER_BUILD" == 0 && "$SIGN_MODE" == dev ]]; then
+    # Read the signature before matching: under pipefail, `codesign | grep -q` fails whenever
+    # grep exits before codesign finishes writing (SIGPIPE), which would drop the exception.
+    FRAMEWORK_SIGNATURE="$(codesign -dvv "$FRAMEWORK" 2>&1)"
+    if grep -qx 'TeamIdentifier=not set' <<<"$FRAMEWORK_SIGNATURE"; then
+        # Ad-hoc and self-signed development builds have no Developer ID TeamIdentifier.
+        ENTITLEMENTS="$WORK/dev.entitlements"
+        cp "$SCRIPTS/PipecatServiceToolbar.entitlements" "$ENTITLEMENTS"
+        /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$ENTITLEMENTS"
+    fi
 fi
 codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" \
     --entitlements "$ENTITLEMENTS" "$APP"

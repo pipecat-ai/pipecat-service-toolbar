@@ -589,6 +589,52 @@ def test_sign_modes_pick_the_timestamp_and_release_verifies():
     assert 'verify_release_signature.sh" "$APP" "$APPLE_TEAM_ID"' in signing
 
 
+@pytest.mark.parametrize(
+    "mode,tester,team,exception",
+    [
+        ("dev", "0", "not set", True),
+        ("dev", "0", TEAM, False),
+        ("dev", "1", "not set", False),
+        ("release", "0", "not set", False),
+    ],
+)
+def test_library_validation_exception_requires_teamless_dev_framework(
+    tmp_path, mode, tester, team, exception
+):
+    # Exercise the real decision block without signing or packaging an app.
+    # A large signature tail exposes a grep -q / pipefail SIGPIPE regression.
+    code = BUILD.read_text()
+    start = code.index('ENTITLEMENTS="$SCRIPTS/PipecatServiceToolbar.entitlements"')
+    end = code.index("codesign --force --options runtime", start)
+    decision = code[start:end].replace("/usr/libexec/PlistBuddy", "true")
+    (tmp_path / "PipecatServiceToolbar.entitlements").write_text("fixture")
+    (tmp_path / "signature-tail").write_text("signature detail\n" * 100_000)
+    result = subprocess.run(
+        [
+            "/bin/bash",
+            "-c",
+            "set -euo pipefail\n"
+            'codesign() { printf "TeamIdentifier=%s\\n" "$TEST_TEAM"; cat "$WORK/signature-tail"; }\n'
+            + decision
+            + '\nprintf "%s\\n" "$ENTITLEMENTS"',
+        ],
+        env={
+            **os.environ,
+            "SCRIPTS": str(tmp_path),
+            "WORK": str(tmp_path),
+            "TOOLBAR_TESTER_BUILD": tester,
+            "SIGN_MODE": mode,
+            "FRAMEWORK": "fixture",
+            "TEST_TEAM": team,
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    expected = "dev.entitlements" if exception else "PipecatServiceToolbar.entitlements"
+    assert result.stdout.strip() == str(tmp_path / expected)
+
+
 def test_release_scripts_are_executable():
     for script in (RESOLVE, VERIFY, BUILD):
         assert os.access(script, os.X_OK), script
