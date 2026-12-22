@@ -55,10 +55,17 @@ enum UpdateRelaunchAuthorization: Equatable {
     case idle
     case approved
     case armed
+    // Sparkle has already been told to request termination, but this attempt's
+    // approval is no longer usable. Its installer may still be active.
+    case expired
 
     mutating func approve(_ allowed: Bool) -> Bool {
-        if !allowed { self = .idle }
-        else if self == .idle { self = .approved }
+        switch self {
+        case .idle, .approved:
+            self = allowed ? .approved : .idle
+        case .armed, .expired:
+            self = allowed ? .armed : .expired
+        }
         return allowed
     }
 
@@ -66,10 +73,18 @@ enum UpdateRelaunchAuthorization: Equatable {
         if self == .approved { self = .armed }
     }
 
-    mutating func consume(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool) -> Bool {
-        guard authenticated, !drainInProgress, !promptShowing, self == .armed else { return false }
-        self = .idle
-        return true
+    mutating func consume(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool, systemQuit: Bool = false) -> Bool {
+        guard authenticated else { return false }
+        switch self {
+        case .idle, .expired:
+            return false
+        case .approved:
+            self = .idle
+            return false
+        case .armed:
+            self = .expired
+            return !drainInProgress && !promptShowing && !systemQuit
+        }
     }
 }
 
@@ -145,6 +160,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     @Published private(set) var automaticDownloads = false
     @Published private(set) var availableVersion: String?
     @Published private(set) var stagedUpdate: StagedAppUpdate = .none
+    // An aborted cycle does not acknowledge cancellation of an earlier stage-two request.
+    @Published private(set) var relaunchMayStillOccur = false
 
     static func configured(authorizeRelaunch: @escaping @MainActor () -> Bool) -> AppUpdater? {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -223,8 +240,9 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
             .appendingPathComponent("Sparkle.framework/Versions/Current/Updater.app"))
     }
 
-    func consumeRelaunchAuthorization(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool) -> Bool {
-        relaunchAuthorization.consume(authenticated: authenticated, drainInProgress: drainInProgress, promptShowing: promptShowing)
+    func consumeRelaunchAuthorization(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool, systemQuit: Bool = false) -> Bool {
+        relaunchAuthorization.consume(
+            authenticated: authenticated, drainInProgress: drainInProgress, promptShowing: promptShowing, systemQuit: systemQuit)
     }
 
     func observeManualPreparation(version: String) {
@@ -279,8 +297,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     }
 
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
-        // Sparkle 2.11.0 consults this before sending its stage-two relaunch
-        // request. Returning false aborts the session without arming relaunch.
+        // Sparkle 2.11.0 repeats this callback on retry but sends will-relaunch
+        // only once per installer driver. A retry must rearm an expired approval here.
         let allowed = relaunchAuthorization == .armed || authorizeRelaunch()
         let approved = relaunchAuthorization.approve(allowed)
         if !approved { stagedUpdate.observeInstallerNotReported(version: availableVersion) }
@@ -288,6 +306,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     }
 
     func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        relaunchMayStillOccur = true
         relaunchAuthorization.arm()
     }
 
@@ -306,6 +325,6 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 final class AppUpdater {
     static func configured(authorizeRelaunch: @escaping @MainActor () -> Bool) -> AppUpdater? { nil }
     func isSparkleQuit(_ event: NSAppleEventDescriptor?) -> Bool { false }
-    func consumeRelaunchAuthorization(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool) -> Bool { false }
+    func consumeRelaunchAuthorization(authenticated: Bool, drainInProgress: Bool, promptShowing: Bool, systemQuit: Bool = false) -> Bool { false }
 }
 #endif

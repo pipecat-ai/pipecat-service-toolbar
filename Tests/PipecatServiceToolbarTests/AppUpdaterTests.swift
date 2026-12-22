@@ -195,17 +195,62 @@ struct AppUpdaterTests {
         #expect(app.stagedUpdate == .installerNotReported("0.9.0"))
     }
 
-    @Test func authorizationIsConsumedOnlyForAuthenticatedUnblockedQuit() {
-        for state in [UpdateRelaunchAuthorization.idle, .approved, .armed] {
+    @Test func authorizationAndQuitPolicyAgreeAcrossAllStates() {
+        for state in [UpdateRelaunchAuthorization.idle, .approved, .armed, .expired] {
             for authenticated in [false, true] {
                 for draining in [false, true] {
-                    for prompting in [false, true] {
-                        var authorization = state
-                        let consumed = authorization.consume(
-                            authenticated: authenticated, drainInProgress: draining, promptShowing: prompting)
-                        let expected = state == .armed && authenticated && !draining && !prompting
-                        #expect(consumed == expected)
-                        #expect(authorization == (expected ? .idle : state))
+                    for prompt in QuitPromptKind.allCases {
+                        for systemQuit in [false, true] {
+                            var authorization = state
+                            let consumed = authorization.consume(
+                                authenticated: authenticated, drainInProgress: draining,
+                                promptShowing: prompt != .none, systemQuit: systemQuit)
+                            let expected = state == .armed && authenticated && !draining && prompt == .none && !systemQuit
+                            #expect(consumed == expected)
+                            let next: UpdateRelaunchAuthorization = switch (authenticated, state) {
+                            case (true, .armed): .expired
+                            case (true, .approved): .idle
+                            default: state
+                            }
+                            #expect(authorization == next)
+                            let decision = QuitGuardPolicy.decide(
+                                counts: { [.tone: .known(1)] }, systemQuit: systemQuit, drainInProgress: draining,
+                                promptKind: prompt, relaunchAuthorized: consumed, sparkleQuit: authenticated)
+                            if authenticated {
+                                #expect(decision == (expected ? .proceedAfterShutdown : .cancel))
+                            } else {
+                                #expect(decision == QuitGuardPolicy.decide(
+                                    counts: { [.tone: .known(1)] }, systemQuit: systemQuit,
+                                    drainInProgress: draining, promptKind: prompt))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func refusedUpdaterQuitRequiresFreshApprovalWithoutSecondWillCallback() {
+        for retryAllowed in [false, true] {
+            for drain in [false, true] {
+                for prompt in QuitPromptKind.allCases {
+                    for systemQuit in [false, true] where drain || prompt != .none || systemQuit {
+                        var prompts = 0
+                        let app = AppUpdater(feedURL: "https://localhost/appcast.xml") {
+                            prompts += 1
+                            return prompts == 1 || retryAllowed
+                        }
+                        let sparkle = unstartedSparkle()
+                        #expect(app.updaterShouldRelaunchApplication(sparkle))
+                        app.updaterWillRelaunchApplication(sparkle)
+                        #expect(!app.consumeRelaunchAuthorization(
+                            authenticated: true, drainInProgress: drain, promptShowing: prompt != .none, systemQuit: systemQuit))
+                        #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+                        #expect(app.updaterShouldRelaunchApplication(sparkle) == retryAllowed)
+                        #expect(prompts == 2)
+                        #expect(app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false) == retryAllowed)
+                        #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: true, promptShowing: false))
+                        #expect(app.relaunchMayStillOccur)
                     }
                 }
             }
@@ -219,26 +264,65 @@ struct AppUpdaterTests {
             let sparkle = unstartedSparkle()
             app.observeManualPreparation(version: "0.8.0")
             #expect(app.updaterShouldRelaunchApplication(sparkle) == allowed)
-            app.updaterWillRelaunchApplication(sparkle)
-            #expect(!app.consumeRelaunchAuthorization(authenticated: false, drainInProgress: false, promptShowing: false))
             if allowed {
+                app.updaterWillRelaunchApplication(sparkle)
+                #expect(!app.consumeRelaunchAuthorization(authenticated: false, drainInProgress: false, promptShowing: false))
                 #expect(app.updaterShouldRelaunchApplication(sparkle))
                 #expect(prompts == 1)
-                #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: true))
                 #expect(app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
             } else {
                 #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
                 #expect(app.stagedUpdate == .installerNotReported("0.8.0"))
             }
-            // A subsequent cycle cannot inherit an earlier approval.
-            _ = app.updaterShouldRelaunchApplication(sparkle)
+            #expect(app.relaunchMayStillOccur == allowed)
+            // Either finish callback retires the current driver's approval, while
+            // Sparkle may have retained its prior request outside this process.
+            for abort in [false, true] {
+                _ = app.updaterShouldRelaunchApplication(sparkle)
+                if allowed { app.updaterWillRelaunchApplication(sparkle) }
+                if abort {
+                    app.updater(sparkle, didAbortWithError: URLError(.timedOut))
+                } else {
+                    app.updater(sparkle, didFinishUpdateCycleFor: .updates, error: nil)
+                }
+                #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+                #expect(app.relaunchMayStillOccur == allowed)
+                app.updaterDidNotFindUpdate(sparkle)
+                app.observeManualPreparation(version: "0.9.0")
+                #expect(app.relaunchMayStillOccur == allowed)
+            }
+        }
+    }
+
+    @Test func retryDeclinePreservesHistoricalWarningAcrossNewCycles() {
+        for abort in [false, true] {
+            var allowed = true
+            var prompts = 0
+            let app = AppUpdater(feedURL: "https://localhost/appcast.xml") { prompts += 1; return allowed }
+            let sparkle = unstartedSparkle()
+            #expect(!app.relaunchMayStillOccur)
+            #expect(app.updaterShouldRelaunchApplication(sparkle))
+            #expect(!app.relaunchMayStillOccur)
             app.updaterWillRelaunchApplication(sparkle)
-            app.updater(sparkle, didFinishUpdateCycleFor: .updates, error: nil)
+            #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: true))
+            allowed = false
+            #expect(!app.updaterShouldRelaunchApplication(sparkle))
+            if abort {
+                app.updater(sparkle, didAbortWithError: URLError(.timedOut))
+            } else {
+                app.updater(sparkle, didFinishUpdateCycleFor: .updates, error: nil)
+            }
+            app.observeManualPreparation(version: "0.9.0")
+            #expect(app.relaunchMayStillOccur)
             #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
-            _ = app.updaterShouldRelaunchApplication(sparkle)
+            allowed = true
+            #expect(app.updaterShouldRelaunchApplication(sparkle))
+            #expect(prompts == 3)
+            // Unlike a retry on the same driver, a new cycle needs its own will callback.
+            #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+            #expect(app.updaterShouldRelaunchApplication(sparkle))
             app.updaterWillRelaunchApplication(sparkle)
-            app.updater(sparkle, didAbortWithError: URLError(.timedOut))
-            #expect(!app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
+            #expect(app.consumeRelaunchAuthorization(authenticated: true, drainInProgress: false, promptShowing: false))
         }
     }
 
@@ -272,37 +356,26 @@ struct AppUpdaterTests {
         #expect(!SparkleQuitSender.isAuthenticated(event, helperURL: url))
     }
 
-    @Test func retryPreservesArmedRelaunchAuthorization() {
-        var authorization = UpdateRelaunchAuthorization.idle
-        let first = authorization.approve(true)
-        #expect(first)
-        authorization.arm()
-        let retry = authorization.approve(true)
-        #expect(retry)
-        let consumed = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
-        #expect(consumed)
-    }
-
-    @Test func relaunchAuthorizationRequiresApprovalAndArmsOnce() {
-        for allowed in [false, true] {
-            var authorization = UpdateRelaunchAuthorization.idle
-            let approved = authorization.approve(allowed)
-            #expect(approved == allowed)
-            let beforeArm = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
-            #expect(!beforeArm)
-            authorization.arm()
-            let consumed = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
-            #expect(consumed == allowed)
-            let repeated = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
-            #expect(!repeated)
-        }
-        for state in [UpdateRelaunchAuthorization.idle, .approved, .armed] {
-            var authorization = state
-            let approved = authorization.approve(false)
-            #expect(!approved)
-            authorization.arm()
-            let consumed = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
-            #expect(!consumed)
+    @Test func approvalAndArmTransitionsAcrossAllStates() {
+        let cases: [(UpdateRelaunchAuthorization, Bool, UpdateRelaunchAuthorization)] = [
+            (.idle, false, .idle), (.idle, true, .approved),
+            (.approved, false, .idle), (.approved, true, .approved),
+            (.armed, false, .expired), (.armed, true, .armed),
+            (.expired, false, .expired), (.expired, true, .armed),
+        ]
+        for (state, allowed, expected) in cases {
+            for willCallback in [false, true] {
+                var authorization = state
+                let approval = authorization.approve(allowed)
+                #expect(approval == allowed)
+                #expect(authorization == expected)
+                if willCallback { authorization.arm() }
+                let armed = expected == .armed || (expected == .approved && willCallback)
+                let consumed = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
+                #expect(consumed == armed)
+                let repeated = authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false)
+                #expect(!repeated)
+            }
         }
     }
 

@@ -465,7 +465,11 @@ install on ordinary quit, disable future automatic downloads after staging an up
 the prepared update, observe the unconfirmed cancellation warning, and verify whether quitting keeps
 the old build. With clients connected, choose Install and Relaunch, decline the toolbar's confirmation,
 and then quit normally. Confirm the toolbar does not relaunch. Repeat from the older fixture, approve
-the relaunch, and verify restoration of previously running services, preferences and existing model caches. Verify
+the relaunch, and verify restoration of previously running services, preferences and existing model caches.
+When an authenticated updater quit is refused during an ordinary quit prompt, dismiss the prompt and
+retry. Verify the new confirmation reflects current client connections. Decline a retry and verify the
+gear menu retains the warning that the previously approved update may still install and relaunch on
+quit. Approve a retry separately and verify it drains without a second termination prompt. Verify
 that a tampered feed or archive is rejected, and that offline checks leave the current app usable.
 Use an isolated test key/feed and app state. Never replace a real installed Toolbar or publish test
 builds to the production feed for this check.

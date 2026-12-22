@@ -800,6 +800,9 @@ private struct UpdateMenuItems: View {
         case .skipping(let version):
             Text("Cancellation requested for update \(version); may install on quit")
         }
+        if updater.relaunchMayStillOccur {
+            Text("A previously approved update may still install and relaunch on quit")
+        }
         // Explicit setter closures avoid Swift 6.2.4's IRGen crash when converting
         // an actor-isolated instance method reference to a Binding setter.
         Toggle(

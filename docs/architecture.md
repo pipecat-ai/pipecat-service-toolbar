@@ -345,7 +345,13 @@ a terminate in the same turn sees it, and begins the quit in that same turn). Th
 system-quit state to `decide`, which evaluates the blocking `lsof` count only when none of
 those arms has already decided. Sparkle's relaunch approval is armed only after user confirmation
 and recognized only for a quit Apple Event whose OS audit token identifies the signed embedded
-Sparkle updater helper. Ordinary quits continue through the client guard. The standard Sparkle
+Sparkle updater helper. An authenticated helper quit consumes or expires the local approval even
+when AppKit refuses termination during a prompt, a drain or system shutdown. Sparkle 2.11.0 checks
+the should-relaunch delegate on every attempt but only sends will-relaunch once per installer driver,
+so a retry must confirm current client counts and rearm locally in should-relaunch. The app retains
+the possibility of an external relaunch across aborts and later cycles once will-relaunch has been
+reported, because aborting Sparkle's update session is no confirmation of installer cancellation.
+Ordinary quits continue through the client guard. The standard Sparkle
 driver also reports manual preparation to the gear menu before the installation/relaunch button
 is pressed.
 

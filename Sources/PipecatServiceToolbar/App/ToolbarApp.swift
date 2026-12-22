@@ -121,7 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let systemQuit = QuitReason.isSystemQuit(code: reason, powerOffSeen: quitInteraction.powerOffSeen)
         let sparkleQuit = model.updater?.isSparkleQuit(NSAppleEventManager.shared().currentAppleEvent) ?? false
         let relaunchAuthorized = model.updater?.consumeRelaunchAuthorization(
-            authenticated: sparkleQuit && !systemQuit, drainInProgress: quitInteraction.terminateReplyPending, promptShowing: quitInteraction.promptKind != .none) ?? false
+            authenticated: sparkleQuit, drainInProgress: quitInteraction.terminateReplyPending,
+            promptShowing: quitInteraction.promptKind != .none, systemQuit: systemQuit) ?? false
         let decision = QuitGuardPolicy.decide(
             counts: { clientCounts() }, systemQuit: systemQuit, drainInProgress: quitInteraction.terminateReplyPending,
             promptKind: quitInteraction.promptKind, relaunchAuthorized: relaunchAuthorized, sparkleQuit: sparkleQuit)

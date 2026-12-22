@@ -51,10 +51,14 @@ that cancellation is unconfirmed and the update may still install on quit. If a 
 reports the prepared installer, the normal update action returns, with a warning that the previous
 installer may still be active because the installer probe may have timed out. When you choose to relaunch,
 the toolbar asks for confirmation before Sparkle requests the restart. The prompt reports connected
-clients when known. If you decline, use **Check for Updates…** or **Update Available…** to check again, or
-**Review Update…** if an update is ready. If relaunch was approved but the restart did not complete,
-choose **Retry Install and Relaunch…** when the gear menu offers it.
-An ordinary quit may still install a prepared update.
+clients when known. If you decline the first confirmation, Sparkle has not been asked to relaunch.
+Use **Check for Updates…** or **Update Available…** to check again, or **Review Update…** if an update
+is ready. When the toolbar refuses an approved restart (for example, because a quit confirmation
+is already open), retry from Sparkle or choose **Retry Install and Relaunch…** when the gear menu
+offers it. A new confirmation checks current client connections. Once Sparkle has been asked to
+relaunch, declining a retry does not confirm external cancellation. The gear menu warns that a
+previously approved update may still install and relaunch on ordinary quit. A prepared update can
+also install on ordinary quit.
 The usual restore setting applies on
 the next launch.
 
