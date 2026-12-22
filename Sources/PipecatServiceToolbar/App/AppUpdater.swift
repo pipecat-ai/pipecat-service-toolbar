@@ -12,6 +12,7 @@ enum StagedAppUpdate: Equatable {
     case skipping(String)
     case skipUnconfirmed(String)
     case installRequested(String)
+    case installerNotReported(String)
 
     mutating func requestInstall(version: String, prepared: Bool) {
         if prepared { self = .installRequested(version) }
@@ -22,15 +23,28 @@ enum StagedAppUpdate: Equatable {
         self = .skipUnconfirmed(version)
     }
 
+    mutating func observeInstallerNotReported() {
+        switch self {
+        case .none, .installerNotReported:
+            break
+        case .ready(let version), .installRequested(let version),
+            .skipping(let version), .skipUnconfirmed(let version):
+            self = .installerNotReported(version)
+        }
+    }
+
     mutating func observeUpdate(version: String, prepared: Bool) {
         if prepared {
             self = .ready(version)
-        } else if case .skipUnconfirmed = self {
-            return
         } else {
-            self = .none
+            observeInstallerNotReported()
         }
     }
+
+    mutating func requestSkip(version: String, prepared: Bool) {
+        if prepared { self = .skipping(version) }
+    }
+
 }
 
 /// The release bundle opts into Sparkle through signed Info.plist settings.
@@ -105,8 +119,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     nonisolated func standardUserDriverWillHandleShowingUpdate(
         _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
     ) {
-        // A resumed Sparkle session is authoritative about whether the installer
-        // is still staged. The standard user driver invokes this on the main thread.
+        // A negative installer probe can also mean timeout. The standard user
+        // driver invokes this on the main thread.
         MainActor.assumeIsolated {
             stagedUpdate.observeUpdate(version: update.displayVersionString, prepared: state.stage == .installing)
         }
@@ -118,8 +132,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
         availableVersion = nil
-        if case .skipUnconfirmed = stagedUpdate { return }
-        stagedUpdate = .none
+        stagedUpdate.observeInstallerNotReported()
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
@@ -134,9 +147,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
             stagedUpdate.requestInstall(version: item.displayVersionString, prepared: state.stage == .installing)
         } else if choice == .skip {
             availableVersion = nil
-            if state.stage == .installing {
-                stagedUpdate = .skipping(item.displayVersionString)
-            }
+            stagedUpdate.requestSkip(version: item.displayVersionString, prepared: state.stage == .installing)
         }
     }
 

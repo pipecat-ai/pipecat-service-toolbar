@@ -777,7 +777,10 @@ private struct UpdateMenuItems: View {
 
     var body: some View {
         switch updater.stagedUpdate {
-        case .none:
+        case .none, .installerNotReported:
+            if case .installerNotReported(let version) = updater.stagedUpdate {
+                Text("Installer for update \(version) no longer reported; may install on quit")
+            }
             Button(updater.availableVersion.map { "Update Available (\($0))…" } ?? "Check for Updates…") {
                 updater.checkForUpdates()
             }
@@ -795,7 +798,7 @@ private struct UpdateMenuItems: View {
             Button("Check for Updates…") { updater.checkForUpdates() }
                 .disabled(!updater.canCheckForUpdates)
         case .skipping(let version):
-            Text("Canceling update \(version)…")
+            Text("Cancellation requested for update \(version); may install on quit")
         }
         // Explicit setter closures avoid Swift 6.2.4's IRGen crash when converting
         // an actor-isolated instance method reference to a Binding setter.

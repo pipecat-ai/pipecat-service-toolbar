@@ -55,11 +55,15 @@ struct AppUpdaterTests {
 
     @Test func stagedUpdateTransitions() {
         let version = "0.8.0"
-        let states: [StagedAppUpdate] = [.none, .ready(version), .skipping(version), .skipUnconfirmed(version), .installRequested(version)]
+        let states: [StagedAppUpdate] = [.none, .ready(version), .skipping(version), .skipUnconfirmed(version), .installRequested(version), .installerNotReported(version)]
         for state in states {
             var staged = state
             staged.finishSkip()
             #expect(staged == (state == .skipping(version) ? .skipUnconfirmed(version) : state))
+
+            staged = state
+            staged.observeInstallerNotReported()
+            #expect(staged == (state == .none ? .none : .installerNotReported(version)))
 
             for prepared in [false, true] {
                 staged = state
@@ -67,9 +71,13 @@ struct AppUpdaterTests {
                 #expect(staged == (prepared ? .installRequested(version) : state))
 
                 staged = state
+                staged.requestSkip(version: version, prepared: prepared)
+                #expect(staged == (prepared ? .skipping(version) : state))
+
+                staged = state
                 staged.observeUpdate(version: version, prepared: prepared)
                 let expected: StagedAppUpdate = prepared ? .ready(version) :
-                    (state == .skipUnconfirmed(version) ? state : .none)
+                    (state == .none ? .none : .installerNotReported(version))
                 #expect(staged == expected)
             }
         }

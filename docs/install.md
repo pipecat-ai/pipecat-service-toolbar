@@ -46,7 +46,9 @@ The gear menu shows when an update is ready to install on quit. Turning off auto
 affects future downloads; an update already being prepared or ready to install can still install on quit.
 To cancel a prepared update, choose **Review or Skip Update…**, then **Skip This Version** in Sparkle's
 update dialog. Sparkle does not confirm that the external installer canceled, so the gear menu warns
-that cancellation is unconfirmed and the update may still install on quit. If you choose to relaunch with
+that cancellation is unconfirmed and the update may still install on quit. If a later check no longer
+reports the prepared installer, the normal update action returns, with a warning that the previous
+installer may still be active because the installer probe may have timed out. If you choose to relaunch with
 clients connected, the toolbar asks before stopping the services. If you decline, use **Retry Install
 and Relaunch…** to resume the installation; Sparkle no longer offers Skip This Version in that session.
 The usual restore setting applies on
