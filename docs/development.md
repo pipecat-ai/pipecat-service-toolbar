@@ -253,12 +253,12 @@ in a git-ignored `.env`, and the maintainers' private signing note says where to
    delete the downloaded file. `security find-identity -v -p codesigning` must list
    `Developer ID Application: <Team> (<TEAMID>)`.
 2. `cp .env.example .env` and set `APPLE_TEAM_ID`. `.env` is parsed, never executed, and only release
-   builds (`SIGN_MODE=release`), `just app-dmg` and `just app-dmg-doctor` read it; a variable set and non-empty in
+   builds (`SIGN_MODE=release`), `just app-dmg`, `just app-dmg-doctor` and `just app-appcast` read it; a variable set and non-empty in
    the environment wins over it (an empty one counts as unset).
 3. `SIGN_MODE=release just app-build`. Every refusal (no Team ID, no identity, several identities, a
    `BUNDLE_ID` override, a debug build) happens before compiling. After signing,
    `scripts/verify_release_signature.sh` checks the bundle, the nested `uv` and Sparkle helpers: Developer ID chain,
-   Team ID, hardened runtime, secure timestamp, no `get-task-allow`.
+   Team ID, hardened runtime, secure timestamp, no `get-task-allow` or `disable-library-validation` entitlements.
 
 ## Notarized DMG
 
@@ -381,7 +381,8 @@ name then ends in `-TESTBUNDLE`. A rehearsal may overwrite an earlier rehearsal.
 
 ### Software updates
 
-The app embeds the pinned Sparkle framework from SwiftPM. Only Developer ID release builds configure
+Normal development and release builds embed the pinned Sparkle framework from SwiftPM. Self-signed
+tester packages compile without Sparkle so their archives remain free of symbolic links. Only Developer ID release builds configure
 the production feed. The feed at `https://pipecat-ai.github.io/pipecat-service-toolbar/appcast.xml`
 and the versioned GitHub release DMG both carry Ed25519 signatures. Sparkle authenticates the feed,
 verifies the archive before extraction and checks the replacement app's signature. Feed signing failures
@@ -411,16 +412,40 @@ the checksum, notarization, bundle configuration and Keychain key, and generates
 with embedded release notes. The release's GitHub API metadata must report `immutable: true` before
 any asset is signed. Only `updates/appcast.xml` is written, after verification of both
 signatures and the enclosure URL. Commit this file on a focused branch and merge the PR. The Pages
-workflow deploys the exact signed bytes from `main`; confirm the public feed matches the committed
+workflow deploys the exact signed bytes from the current `main`, including on reruns. It checks
+prior first-parent feed revisions and the currently served feed for regressions; the first published
+feed may have no previous public feed (HTTP 404). Confirm the public feed matches the committed
 file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequent feed must
 advertise a higher build number.
 
-**Acceptance before first publication.** On an isolated test Mac or separate test user, install two
-successive signed fixture builds with a test feed and key. Check manual install/relaunch, automatic
+**Acceptance before first publication.** On an isolated test Mac or separate test user, create a scratch
+clone and private HTTPS static-file origin trusted by that test user. Use a unique test Keychain
+account (for example, `ai.pipecat.ServiceToolbar.fixture`) and never import the production update key.
+In the scratch clone, run `swift package resolve` and set `TOOLS="$PWD/.build/artifacts/sparkle/Sparkle/bin"`.
+Generate the fixture key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture`,
+then write its public key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture -p
+> updates/public-key.txt`. Replace the hardcoded `SUFeedURL` in the scratch copy of
+`scripts/build_app.sh` with the HTTPS test origin's `appcast.xml`. Keep the remaining trust settings
+and bundle ID intact.
+
+Set two successive versions and increasing build numbers in the scratch clone's `app-version.json`.
+For each, run `SIGN_MODE=release just app-build` with the test user's authorized Developer ID setup,
+and save the resulting signed bundle outside the build directory before building the next version.
+Install the older fixture in a test-user-only location. For the newer bundle, stage it as
+`Pipecat Service Toolbar.app` in an otherwise empty directory, then create a DMG with
+`hdiutil create -srcfolder <stage-dir> -fs APFS -format ULFO <fixture-dir>/fixture.dmg`.
+Sign the DMG with the same Developer ID and submit/staple it using the notarization steps above.
+The app must also be notarized and stapled before creating the DMG. Generate the test feed with
+`"$TOOLS/generate_appcast" --account ai.pipecat.ServiceToolbar.fixture --maximum-deltas 0
+--download-url-prefix https://<test-host>/ <fixture-dir>`. Place the DMG and generated appcast on
+the test origin. Run `"$TOOLS/sign_update" --account ai.pipecat.ServiceToolbar.fixture --verify
+<fixture-dir>/appcast.xml`, then verify the DMG with the same command using its path and the
+`sparkle:edSignature` value from the appcast enclosure as the last argument. Keep the production publisher and Pages workflow out of this rehearsal.
+
+With the two signed fixture builds and test feed available, check manual install/relaunch, automatic
 install on ordinary quit, disable future automatic downloads after staging an update, explicitly skip
-the prepared update and verify that quitting keeps the old build. Cancel the connected-client
-confirmation, retry after disconnecting, and
-verify restoration of previously running services, preferences and existing model caches. Verify
+the prepared update, observe the unconfirmed cancellation warning, and verify whether quitting keeps
+the old build. Cancel the connected-client confirmation, retry after disconnecting, and verify restoration of previously running services, preferences and existing model caches. Verify
 that a tampered feed or archive is rejected, and that offline checks leave the current app usable.
 Use an isolated test key/feed and app state. Never replace a real installed Toolbar or publish test
 builds to the production feed for this check.

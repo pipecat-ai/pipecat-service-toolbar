@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import fcntl
 import json
 import os
 import plistlib
@@ -18,6 +19,8 @@ import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,12 +81,40 @@ def detach_volume(mount: Path) -> None:
     run("hdiutil", "detach", "-force", "-quiet", mount)
 
 
+def verify_volume_layout(mount: Path) -> None:
+    app = mount / "Pipecat Service Toolbar.app"
+    require(app.is_dir() and not app.is_symlink(), "Unexpected DMG payload")
+    for path in mount.iterdir():
+        if path == app:
+            continue
+        require(
+            path.name == "Applications"
+            and path.is_symlink()
+            and path.readlink() == Path("/Applications"),
+            f"Unexpected DMG payload: {path.name}",
+        )
+
+
+def verify_dmg_signature(dmg: Path, team: str) -> None:
+    run("codesign", "--verify", "--strict", dmg)
+    run(
+        "codesign",
+        "--verify",
+        "--strict",
+        "-R",
+        f'anchor apple generic and certificate leaf[subject.OU] = "{team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
+        dmg,
+    )
+
+
 def verify_app(dmg: Path, mount: Path, tag: str, build: int, key: str, team: str) -> None:
+    verify_dmg_signature(dmg, team)
     run("xcrun", "stapler", "validate", dmg)
     run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", dmg)
     mount.mkdir()
     run("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg)
     try:
+        verify_volume_layout(mount)
         app = mount / "Pipecat Service Toolbar.app"
         run(ROOT / "scripts/verify_release_signature.sh", app, team)
         run("spctl", "--assess", "--type", "execute", app)
@@ -118,7 +149,53 @@ def verify_app(dmg: Path, mount: Path, tag: str, build: int, key: str, team: str
 
 
 def feed_builds(feed: Path) -> list[int]:
-    return [int(item.text) for item in ET.parse(feed).findall(f"./channel/item/{NS}version")]
+    return parse_builds(feed.read_bytes())
+
+
+def parse_builds(data: bytes) -> list[int]:
+    builds = [int(item.text) for item in ET.fromstring(data).findall(f"./channel/item/{NS}version")]
+    require(len(builds) == 1 and builds[0] > 0, "Expected one positive appcast build")
+    return builds
+
+
+def require_newer_build(build: int, feed: Path) -> None:
+    require(build > max(feed_builds(feed)), "New release build must exceed the published feed")
+
+
+def live_feed() -> bytes | None:
+    request = Request(f"{FEED_URL}?check={time.time_ns()}", headers={"Cache-Control": "no-cache"})
+    try:
+        with urlopen(request, timeout=30) as response:
+            return response.read()
+    except HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+def require_deployable(candidate: bytes, previous: bytes) -> None:
+    build = parse_builds(candidate)[0]
+    old = parse_builds(previous)[0]
+    require(
+        build > old or candidate == previous,
+        "Deployment would roll back or replace an existing build",
+    )
+
+
+def validate_deployment() -> None:
+    candidate = FEED.read_bytes()
+    parse_builds(candidate)
+    # Never let an old workflow or an eventually consistent CDN erase a build
+    # previously accepted into main. Each merge contributes its first-parent tree.
+    history = run("git", "log", "--first-parent", "--format=%H", "--", "updates/appcast.xml")
+    for revision in history.splitlines():
+        entry = run("git", "ls-tree", revision, "--", "updates/appcast.xml")
+        if entry:
+            previous = subprocess.check_output(["git", "show", f"{revision}:updates/appcast.xml"])
+            require_deployable(candidate, previous)
+    published = live_feed()
+    if published is not None:
+        require_deployable(candidate, published)
 
 
 def verify_feed(feed: Path, dmg: Path, tag: str, build: int) -> None:
@@ -155,7 +232,7 @@ def publish(tag: str) -> None:
     name, build = release_asset(release, tag)
     if FEED.exists():
         run(TOOLS / "sign_update", "--account", ACCOUNT, "--verify", FEED)
-        require(build > max(feed_builds(FEED)), "New release build must exceed the published feed")
+        require_newer_build(build, FEED)
     with tempfile.TemporaryDirectory(prefix="appcast-", dir=FEED.parent) as temp:
         scratch = Path(temp)
         downloads = scratch / "downloads"
@@ -193,16 +270,37 @@ def publish(tag: str) -> None:
         )
         generated = downloads / "appcast.xml"
         verify_feed(generated, dmg, tag, build)
-        generated.replace(FEED)
+        # Lock the containing directory rather than the renamed file inode.
+        descriptor = os.open(FEED.parent, os.O_RDONLY)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            if FEED.exists():
+                run(TOOLS / "sign_update", "--account", ACCOUNT, "--verify", FEED)
+                require_newer_build(build, FEED)
+            published = live_feed()
+            if published is not None:
+                require(
+                    build > parse_builds(published)[0],
+                    "New release build must exceed the published feed",
+                )
+            generated.replace(FEED)
+        finally:
+            os.close(descriptor)
     print(f"Prepared signed feed for {tag} (build {build}). Review and commit updates/appcast.xml.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tag", help="Published stable release tag, e.g. v0.8.0")
+    parser.add_argument("--validate-deployment", action="store_true")
+    parser.add_argument("tag", nargs="?", help="Published stable release tag, e.g. v0.8.0")
     args = parser.parse_args()
     try:
-        publish(args.tag)
+        if args.validate_deployment:
+            validate_deployment()
+        elif args.tag:
+            publish(args.tag)
+        else:
+            parser.error("a release tag is required")
     except (OSError, ValueError, subprocess.CalledProcessError, ET.ParseError) as exc:
         parser.exit(1, f"error: {exc}\n")
 

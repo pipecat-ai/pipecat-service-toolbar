@@ -177,8 +177,8 @@ def test_verify_feed_checks_release_identity(tmp_path: Path, monkeypatch, bad_fi
         ]
 
 
-@pytest.mark.parametrize("fail_verify", [False, True])
-def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, fail_verify):
+@pytest.mark.parametrize("failure", [None, "signature", "concurrent", "published"])
+def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, failure):
     updates = tmp_path / "updates"
     updates.mkdir()
     feed = updates / "appcast.xml"
@@ -210,17 +210,146 @@ def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, fa
 
     def verified_feed(generated, dmg, tag, build):
         assert generated.read_text() == "new signed feed"
-        if fail_verify:
+        if failure == "signature":
             raise ValueError("signature failure")
+        if failure == "concurrent":
+            feed.write_text(old.replace("479", "481"))
 
     monkeypatch.setattr(updater, "run", run)
+    monkeypatch.setattr(
+        updater,
+        "live_feed",
+        lambda: old.replace("479", "481").encode() if failure == "published" else None,
+    )
     monkeypatch.setattr(updater, "verify_app", verified_app)
     monkeypatch.setattr(updater, "verify_feed", verified_feed)
-    if fail_verify:
-        with pytest.raises(ValueError, match="signature failure"):
+    if failure:
+        with pytest.raises(
+            ValueError, match="signature failure" if failure == "signature" else "exceed"
+        ):
             updater.publish(TAG)
-        assert feed.read_text() == old
+        assert feed.read_text() == (old.replace("479", "481") if failure == "concurrent" else old)
     else:
         updater.publish(TAG)
         assert feed.read_text() == "new signed feed"
     assert sorted(p.name for p in updates.iterdir()) == ["appcast.xml", "public-key.txt"]
+
+
+@pytest.mark.parametrize("entry", ["alternate.app", ".hidden", "folder"])
+def test_refuses_alternate_dmg_payload(tmp_path, entry):
+    (tmp_path / "Pipecat Service Toolbar.app").mkdir()
+    (tmp_path / entry).mkdir()
+    with pytest.raises(ValueError, match="payload"):
+        updater.verify_volume_layout(tmp_path)
+
+
+@pytest.mark.parametrize("candidate,current", [(479, 480), (480, 480), (481, 480)])
+def test_monotonic_feed(candidate, current, tmp_path):
+    feed = tmp_path / "appcast.xml"
+    feed.write_text(
+        f'<rss xmlns:sparkle="{updater.NS[1:-1]}"><channel><item>'
+        f"<sparkle:version>{current}</sparkle:version></item></channel></rss>"
+    )
+    if candidate <= current:
+        with pytest.raises(ValueError, match="exceed"):
+            updater.require_newer_build(candidate, feed)
+    else:
+        updater.require_newer_build(candidate, feed)
+
+
+def feed_bytes(build, suffix=""):
+    return (
+        f'<rss xmlns:sparkle="{updater.NS[1:-1]}"><channel><item>'
+        f"<sparkle:version>{build}</sparkle:version></item></channel></rss>{suffix}"
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    "candidate,previous,allowed",
+    [
+        (feed_bytes(480), feed_bytes(479), True),
+        (feed_bytes(480), feed_bytes(480), True),
+        (feed_bytes(480), feed_bytes(480, " "), False),
+        (feed_bytes(479), feed_bytes(480), False),
+    ],
+)
+def test_deployment_monotonicity(candidate, previous, allowed):
+    if allowed:
+        updater.require_deployable(candidate, previous)
+    else:
+        with pytest.raises(ValueError, match="roll back"):
+            updater.require_deployable(candidate, previous)
+
+
+@pytest.mark.parametrize("link", [None, "/Applications", "/tmp", "Pipecat Service Toolbar.app"])
+def test_volume_layout_application_link(tmp_path, link):
+    (tmp_path / "Pipecat Service Toolbar.app").mkdir()
+    if link:
+        (tmp_path / "Applications").symlink_to(link)
+    if link in (None, "/Applications"):
+        updater.verify_volume_layout(tmp_path)
+    else:
+        with pytest.raises(ValueError, match="payload"):
+            updater.verify_volume_layout(tmp_path)
+
+
+def test_dmg_signature_requires_team_and_developer_id(monkeypatch, tmp_path):
+    calls = []
+
+    def run(*args):
+        calls.append(args)
+        if "-R" in args:
+            raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(updater, "run", run)
+    with pytest.raises(subprocess.CalledProcessError):
+        updater.verify_dmg_signature(tmp_path / NAME, "ABCDE12345")
+    requirement = calls[-1][calls[-1].index("-R") + 1]
+    assert "anchor apple generic" in requirement
+    assert 'certificate leaf[subject.OU] = "ABCDE12345"' in requirement
+    assert "certificate leaf[field.1.2.840.113635.100.6.1.13] exists" in requirement
+
+
+@pytest.mark.parametrize(
+    "history,live,allowed",
+    [
+        ([480], None, True),
+        ([479, 480], 479, True),
+        ([481, 480], None, False),
+        ([481, 480], 479, False),
+        ([479, 480], 481, False),
+        ([479, 480], 480, True),
+    ],
+)
+def test_validate_deployment_checks_history_and_live_feed(
+    tmp_path, monkeypatch, history, live, allowed
+):
+    monkeypatch.chdir(tmp_path)
+    feed = tmp_path / "updates/appcast.xml"
+    feed.parent.mkdir()
+    monkeypatch.setattr(updater, "FEED", feed)
+    monkeypatch.setattr(
+        updater, "live_feed", lambda: feed_bytes(live) if live is not None else None
+    )
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    for number in history:
+        feed.write_bytes(feed_bytes(number))
+        git("add", "updates/appcast.xml")
+        git(
+            "-c",
+            "user.name=Test Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            str(number),
+        )
+    if allowed:
+        updater.validate_deployment()
+    else:
+        with pytest.raises(ValueError, match="roll back"):
+            updater.validate_deployment()

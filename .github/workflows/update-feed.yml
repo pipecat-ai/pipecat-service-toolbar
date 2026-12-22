@@ -20,9 +20,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
       - uses: actions/configure-pages@v5
       - name: Stage signed appcast bytes
         run: |
+          python3 scripts/publish_appcast.py --validate-deployment
           mkdir -p _site
           cp updates/appcast.xml _site/appcast.xml
       - uses: actions/upload-pages-artifact@v3
