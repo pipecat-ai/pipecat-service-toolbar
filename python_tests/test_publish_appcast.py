@@ -208,35 +208,10 @@ def signed_feed(tmp_path, monkeypatch):
     )[-32:]
     monkeypatch.setattr(updater, "committed_key", lambda: public)
 
-    def sign(build=480, *, suffix="", bad_field=None, sparkle=False):
-        fields = {
-            "version": "0.8.0",
-            "build": str(build),
-            "bundle": updater.BUNDLE_ID,
-            "url": f"{updater.RELEASES}/download/{TAG}/{NAME.replace('480', str(build))}",
-            "length": "8",
-            "signature": base64.b64encode(bytes(64)).decode(),
-        }
-        if bad_field:
-            fields[bad_field] = "wrong"
-        content = (
-            f'<rss xmlns:sparkle="{updater.NS[1:-1]}"><channel>'
-            f"<sparkle:bundleIdentifier>{fields['bundle']}</sparkle:bundleIdentifier>"
-            f"<item><sparkle:version>{fields['build']}</sparkle:version>"
-            f"<sparkle:shortVersionString>{fields['version']}</sparkle:shortVersionString>"
-            f'<enclosure url="{fields["url"]}" length="{fields["length"]}" '
-            f'sparkle:edSignature="{fields["signature"]}"/></item></channel></rss>{suffix}'
-        ).encode()
-        file = tmp_path / "signing.xml"
-        file.write_bytes(content)
-        if sparkle:
-            seed_file = tmp_path / "seed"
-            seed_file.write_bytes(base64.b64encode(seed))
-            subprocess.run(
-                [updater.TOOLS / "sign_update", "--ed-key-file", seed_file, file], check=True
-            )
-            return file.read_bytes()
-        signature = subprocess.check_output(
+    def sign_bytes(data):
+        file = tmp_path / "signing.bin"
+        file.write_bytes(data)
+        return subprocess.check_output(
             [
                 updater.openssl_command(),
                 "pkeyutl",
@@ -250,6 +225,63 @@ def signed_feed(tmp_path, monkeypatch):
                 file,
             ]
         )
+
+    def sign(
+        build=480,
+        *,
+        suffix="",
+        bad_field=None,
+        sparkle=False,
+        transform=lambda content: content,
+        archive=b"test DMG",
+        notes=True,
+        hardware=True,
+    ):
+        version = {479: "0.7.9", 480: "0.8.0", 481: "0.8.1"}.get(build, "1.0.0")
+        tag = f"v{version}"
+        name = f"Pipecat-Service-Toolbar-{version}-b{build}.dmg"
+        fields = {
+            "version": version,
+            "build": str(build),
+            "bundle": updater.BUNDLE_ID,
+            "url": f"{updater.RELEASES}/download/{tag}/{name}",
+            "length": "8",
+            "signature": base64.b64encode(sign_bytes(archive)).decode(),
+        }
+        if bad_field:
+            fields[bad_field] = "wrong"
+        hardware_element = (
+            "<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>" if hardware else ""
+        )
+        desc = (
+            '<description sparkle:format="markdown"><![CDATA[# Changes <p> <!DOCTYPE html>]]></description>'
+            if notes
+            else ""
+        )
+        content = (
+            f'<rss xmlns:sparkle="{updater.NS[1:-1]}" version="2.0"><channel>'
+            f"<title>Pipecat Service Toolbar</title>"
+            f"<sparkle:bundleIdentifier>{fields['bundle']}</sparkle:bundleIdentifier>"
+            f"<item><title>{version}</title><pubDate>Mon, 21 Dec 2026 23:58:16 -0800</pubDate>"
+            f"<sparkle:fullReleaseNotesLink>{updater.RELEASES}/tag/{tag}</sparkle:fullReleaseNotesLink>"
+            f"<sparkle:version>{fields['build']}</sparkle:version>"
+            f"<sparkle:shortVersionString>{fields['version']}</sparkle:shortVersionString>"
+            f"<sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>"
+            f"{hardware_element}{desc}"
+            f'<enclosure url="{fields["url"]}" length="{fields["length"]}" type="application/octet-stream" '
+            f'sparkle:edSignature="{fields["signature"]}"/></item></channel></rss>{suffix}'
+        ).encode()
+        content = transform(content)
+        file = tmp_path / "signing.xml"
+        file.write_bytes(content)
+        if sparkle:
+            seed_file = tmp_path / "seed"
+            seed_file.write_bytes(base64.b64encode(seed))
+            subprocess.run(
+                [updater.TOOLS / "sign_update", "--ed-key-file", seed_file, file], check=True
+            )
+            return file.read_bytes()
+        signature = sign_bytes(content)
         return (
             content
             + (
@@ -261,33 +293,36 @@ def signed_feed(tmp_path, monkeypatch):
     return sign, public
 
 
+def fixture_release(tag):
+    build = {"v0.7.9": 479, "v0.8.0": 480, "v0.8.1": 481}[tag]
+    name = f"Pipecat-Service-Toolbar-{tag[1:]}-b{build}.dmg"
+    return release(name, name + ".sha256", tag_name=tag)
+
+
+def fixture_download(args, archive=b"test DMG"):
+    name = args[args.index("--pattern") + 1]
+    path = args[-1]
+    (path / name).write_bytes(archive)
+    checksum = hashlib.sha256(archive).hexdigest()
+    (path / (name + ".sha256")).write_text(f"{checksum}  {name}\n")
+
+
 @pytest.mark.parametrize(
     "bad_field", [None, "version", "build", "bundle", "url", "length", "signature"]
 )
 def test_verify_feed_checks_release_identity(tmp_path, monkeypatch, signed_feed, bad_field):
     sign, key = signed_feed
-    calls = []
-    monkeypatch.setattr(updater, "run", lambda *args: calls.append(args))
-    dmg = tmp_path / NAME
-    dmg.write_bytes(b"test DMG")
-    feed = tmp_path / "appcast.xml"
-    feed.write_bytes(sign(bad_field=bad_field))
+    archives = updater.ReleaseArchives(tmp_path, key)
+    monkeypatch.setattr(updater, "run", lambda *args: fixture_download(args))
     metadata = release(NAME, NAME + ".sha256")
     if bad_field:
         with pytest.raises(ValueError):
-            updater.verify_feed(feed, dmg, TAG, 480, key, metadata)
+            archives.verify(updater.authenticated_feed(sign(bad_field=bad_field), key), metadata)
     else:
-        updater.verify_feed(feed, dmg, TAG, 480, key, metadata)
-        assert calls == [
-            (
-                updater.TOOLS / "sign_update",
-                "--account",
-                updater.ACCOUNT,
-                "--verify",
-                dmg,
-                base64.b64encode(bytes(64)).decode(),
-            )
-        ]
+        assert (
+            archives.verify(updater.authenticated_feed(sign(), key), metadata).read_bytes()
+            == b"test DMG"
+        )
 
 
 @pytest.mark.skipif(
@@ -307,7 +342,12 @@ def test_pinned_sparkle_public_fixture():
     fixture = Path(__file__).parent / "fixtures/sparkle"
     key = base64.b64decode((fixture / "public-key.txt").read_bytes().strip())
     data = (fixture / "appcast.xml").read_bytes()
-    assert updater.authenticated_feed(data, key)[:4] == (TAG, 480, NAME, 8)
+    metadata = updater.authenticated_feed(data, key)
+    assert metadata[:4] == (TAG, 480, NAME, 8)
+    signature = base64.b64decode(metadata[4])
+    updater.verify_signature(b"test DMG", signature, key)
+    with pytest.raises(ValueError, match="signature"):
+        updater.verify_signature(b"wrongDMG", signature, key)
 
 
 @pytest.mark.parametrize(
@@ -416,13 +456,8 @@ def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, fa
             return subprocess.check_output(args, text=True).strip()
         if args[0] == updater.TOOLS / "generate_keys":
             return key
-        if args[:2] == ("gh", "api"):
-            return json.dumps(release(NAME, NAME + ".sha256"))
         if args[:3] == ("gh", "release", "download"):
-            path = args[-1]
-            (path / NAME).write_bytes(b"test DMG")
-            checksum = hashlib.sha256(b"test DMG").hexdigest()
-            (path / (NAME + ".sha256")).write_text(f"{checksum}  {NAME}\n")
+            fixture_download(args)
         if args[0] == updater.TOOLS / "generate_appcast":
             generated = True
             (args[-1] / "appcast.xml").write_bytes(
@@ -437,6 +472,13 @@ def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, fa
         return ""
 
     monkeypatch.setattr(updater, "run", run)
+    monkeypatch.setattr(
+        updater,
+        "fetch_release",
+        lambda tag: (
+            None if failure == "historical-deleted" and tag == "v0.8.1" else fixture_release(tag)
+        ),
+    )
     monkeypatch.setattr(updater, "live_feed", lambda: live)
     monkeypatch.setattr(updater, "verify_app", lambda *args: None)
     preflight_failures = {
@@ -474,14 +516,17 @@ def test_refuses_alternate_dmg_payload(tmp_path, entry):
 
 
 @pytest.mark.parametrize("candidate,current", [(479, 480), (480, 480), (481, 480)])
-def test_monotonic_feed(candidate, current, signed_feed):
+def test_monotonic_feed(candidate, current, signed_feed, tmp_path, monkeypatch):
     sign, key = signed_feed
     data = sign(current)
+    archives = updater.ReleaseArchives(tmp_path, key)
+    monkeypatch.setattr(updater, "fetch_release", fixture_release)
+    monkeypatch.setattr(updater, "run", lambda *args: fixture_download(args))
     if candidate <= current:
         with pytest.raises(ValueError, match="exceed"):
-            updater.require_newer_build(candidate, data, key)
+            archives.require_progression(candidate, data)
     else:
-        updater.require_newer_build(candidate, data, key)
+        archives.require_progression(candidate, data)
 
 
 @pytest.mark.parametrize(
@@ -497,9 +542,12 @@ def test_monotonic_feed(candidate, current, signed_feed):
         ("wrong-bundle", True),
     ],
 )
-def test_deployment_monotonicity(previous, allowed, signed_feed):
+def test_deployment_monotonicity(previous, allowed, signed_feed, tmp_path, monkeypatch):
     sign, key = signed_feed
     candidate = sign(480)
+    archives = updater.ReleaseArchives(tmp_path, key)
+    monkeypatch.setattr(updater, "fetch_release", fixture_release)
+    monkeypatch.setattr(updater, "run", lambda *args: fixture_download(args))
     data = {
         "lower": sign(479),
         "same": candidate,
@@ -511,10 +559,10 @@ def test_deployment_monotonicity(previous, allowed, signed_feed):
         "wrong-bundle": sign(999, bad_field="bundle"),
     }[previous]
     if allowed:
-        updater.require_deployable(candidate, 480, data, key)
+        archives.require_progression(480, data, replay=candidate)
     else:
         with pytest.raises(ValueError, match="roll back"):
-            updater.require_deployable(candidate, 480, data, key)
+            archives.require_progression(480, data, replay=candidate)
 
 
 @pytest.mark.parametrize(
@@ -632,12 +680,13 @@ def test_validate_deployment_checks_history_and_live_feed(
             "-qm",
             str(number),
         )
+    monkeypatch.setattr(updater, "fetch_release", fixture_release)
     monkeypatch.setattr(
         updater,
         "run",
         lambda *args: (
-            json.dumps(release(NAME, NAME + ".sha256"))
-            if args[:2] == ("gh", "api")
+            fixture_download(args)
+            if args[:3] == ("gh", "release", "download")
             else subprocess.check_output(args, text=True).strip()
         ),
     )
@@ -651,3 +700,218 @@ def test_validate_deployment_checks_history_and_live_feed(
             ValueError, match="footer" if history[-1] == "unsigned" else "roll back"
         ):
             updater.validate_deployment()
+
+
+def test_signed_alternate_localized_enclosure_rejected(signed_feed):
+    sign, key = signed_feed
+
+    def alternate(content):
+        return content.replace(b"<enclosure ", b'<enclosure xml:lang="fr" ', 1).replace(
+            b"</item>",
+            b'<enclosure xmlns="urn:alternate" xml:lang="en" url="https://example.invalid/mutable"/></item>',
+        )
+
+    with pytest.raises(ValueError):
+        updater.authenticated_feed(sign(transform=alternate), key)
+
+
+def test_deployment_rejects_signed_feed_with_invalid_archive_signature(
+    tmp_path, monkeypatch, signed_feed
+):
+    sign, _ = signed_feed
+    feed = tmp_path / "appcast.xml"
+    feed.write_bytes(sign(archive=b"wrongDMG"))
+    monkeypatch.setattr(updater, "FEED", feed)
+    monkeypatch.setattr(updater, "progression_baselines", lambda: [feed.read_bytes()])
+    monkeypatch.setattr(updater, "fetch_release", fixture_release)
+    monkeypatch.setattr(updater, "run", lambda *args: fixture_download(args))
+    with pytest.raises(ValueError, match="signature"):
+        updater.validate_deployment()
+
+
+@pytest.mark.parametrize("notes", [False, True, "empty"])
+@pytest.mark.parametrize("hardware", [False, True])
+def test_canonical_generator_shape(signed_feed, notes, hardware):
+    sign, key = signed_feed
+    transform = (
+        (lambda content: content.replace(b"<![CDATA[# Changes <p> <!DOCTYPE html>]]>", b""))
+        if notes == "empty"
+        else (lambda content: content)
+    )
+    assert updater.authenticated_feed(
+        sign(notes=notes, hardware=hardware, transform=transform), key
+    )[:4] == (
+        TAG,
+        480,
+        NAME,
+        8,
+    )
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        (b"<rss ", b'<rss xmlns="urn:alternate" '),
+        (b"<rss ", b'<rss xmlns:extra="urn:alternate" '),
+        (b"<channel>", b'<channel xml:lang="fr">'),
+        (b"<item>", b'<item xml:lang="en">'),
+        (b"<enclosure ", b'<enclosure xml:lang="en" '),
+        (b"<enclosure ", b'<enclosure sparkle:version="999" '),
+        (b"<enclosure ", b'<enclosure sparkle:deltaFrom="479" '),
+        (b"<enclosure ", b'<enclosure sparkle:installationType="package" '),
+        (b"<enclosure ", b'<enclosure xmlns:extra="urn:alternate" extra:length="8" '),
+        (b"</item>", b'<enclosure xmlns="urn:alternate"/></item>'),
+        (b"</item>", b"<sparkle:deltas><enclosure/></sparkle:deltas></item>"),
+        (b"</item>", b"<sparkle:version>999</sparkle:version></item>"),
+        (b"</item>", b"<sparkle:channel>beta</sparkle:channel></item>"),
+        (
+            b"</item>",
+            b"<sparkle:releaseNotesLink>https://example.invalid/notes</sparkle:releaseNotesLink></item>",
+        ),
+        (b"</channel>", b'<item xmlns="urn:alternate"/></channel>'),
+        (b"</rss>", b'<channel xmlns="urn:alternate"/></rss>'),
+        (
+            b"</sparkle:bundleIdentifier>",
+            b"</sparkle:bundleIdentifier><sparkle:bundleIdentifier>wrong</sparkle:bundleIdentifier>",
+        ),
+        (b"<description ", b'<description xml:lang="en" '),
+        (b"<![CDATA[# Changes <p> <!DOCTYPE html>]]>", b"<p>Active markup</p>"),
+        (b'sparkle:format="markdown"', b'sparkle:format="other"'),
+        (b"/tag/v0.8.0", b"/tag/v0.9.0"),
+        (b">arm64<", b">other<"),
+        (b">15.0<", b">other<"),
+        (b"<rss ", b'<!DOCTYPE rss [<!ENTITY sample "text">]><rss '),
+        (b"<rss ", b"<?alternate instruction?><rss "),
+    ],
+)
+def test_signed_canonical_feed_rejects_alternate_structure(signed_feed, old, new):
+    sign, key = signed_feed
+    with pytest.raises(ValueError):
+        updater.authenticated_feed(
+            sign(transform=lambda content: content.replace(old, new, 1)), key
+        )
+
+
+@pytest.mark.parametrize("mode", ["publish", "deploy"])
+@pytest.mark.parametrize("build", [479, 480, 481])
+@pytest.mark.parametrize(
+    "validity",
+    [
+        "valid",
+        "invalid-archive",
+        "invalid-metadata",
+        "invalid-shape",
+        "unsigned",
+        "missing-release",
+        "network",
+        "download-error",
+        "download-length-error",
+        "download-checksum-error",
+    ],
+)
+def test_whole_progression_space(tmp_path, monkeypatch, signed_feed, mode, build, validity):
+    sign, key = signed_feed
+    candidate_build = 480
+    candidate = sign(candidate_build)
+    old = sign(build, archive=b"wrongDMG" if validity == "invalid-archive" else b"test DMG")
+    if validity == "invalid-shape":
+        old = sign(build, transform=lambda data: data.replace(b"<item>", b'<item xml:lang="en">'))
+    elif validity == "unsigned":
+        old = old.split(b"<!-- sparkle-signatures:")[0]
+    else:
+        # A signed same-build replacement can differ in notes, timestamp or whitespace.
+        old = sign(
+            build, suffix=" ", archive=b"wrongDMG" if validity == "invalid-archive" else b"test DMG"
+        )
+    visits = []
+
+    def fetch(tag):
+        visits.append(("release", tag))
+        if validity == "missing-release":
+            return None
+        if validity == "network":
+            raise OSError("network failed")
+        info = fixture_release(tag)
+        if validity == "invalid-metadata":
+            info["immutable"] = False
+        return info
+
+    def download(*args):
+        visits.append(("download", args[-1]))
+        if validity == "download-error":
+            raise subprocess.CalledProcessError(1, args)
+        fixture_download(args)
+        if validity == "download-length-error":
+            name = args[args.index("--pattern") + 1]
+            (args[-1] / name).write_bytes(b"truncated")
+        elif validity == "download-checksum-error":
+            name = args[args.index("--pattern") + 1]
+            (args[-1] / name).write_bytes(b"wrongDMG")
+
+    monkeypatch.setattr(updater, "fetch_release", fetch)
+    monkeypatch.setattr(updater, "run", download)
+    archives = updater.ReleaseArchives(tmp_path, key)
+    replay = candidate if mode == "deploy" else None
+    blocks = build >= candidate_build and validity in {
+        "valid",
+        "missing-release",
+        "network",
+        "download-error",
+        "download-length-error",
+        "download-checksum-error",
+    }
+    if blocks:
+        error = (
+            OSError
+            if validity == "network"
+            else subprocess.CalledProcessError
+            if validity == "download-error"
+            else ValueError
+        )
+        with pytest.raises(error):
+            archives.require_progression(candidate_build, old, replay=replay)
+    else:
+        archives.require_progression(candidate_build, old, replay=replay)
+    if build < candidate_build or validity in {"invalid-shape", "unsigned"}:
+        assert visits == []
+    elif validity in {"invalid-metadata", "missing-release", "network"}:
+        assert len(visits) == 1
+
+
+@pytest.mark.parametrize("previous", ["exact", "bad-archive"])
+def test_deploy_reuses_verified_candidate_archive(tmp_path, monkeypatch, signed_feed, previous):
+    sign, key = signed_feed
+    candidate = sign()
+    old = candidate if previous == "exact" else sign(archive=b"wrongDMG")
+    feed = tmp_path / "appcast.xml"
+    feed.write_bytes(candidate)
+    monkeypatch.setattr(updater, "FEED", feed)
+    monkeypatch.setattr(updater, "progression_baselines", lambda: [old, old])
+    visits = []
+    monkeypatch.setattr(updater, "fetch_release", fixture_release)
+
+    def download(*args):
+        visits.append(args)
+        fixture_download(args)
+
+    monkeypatch.setattr(updater, "run", download)
+    updater.validate_deployment()
+    assert len(visits) == 1
+
+
+@pytest.mark.parametrize("status,code", [(200, 0), (404, 1), (403, 1), (500, 1), (None, 1)])
+def test_release_lookup_distinguishes_not_found_from_failure(monkeypatch, status, code):
+    data = json.dumps(fixture_release(TAG)).encode()
+    stdout = b"" if status is None else f"HTTP/2.0 {status}\r\nHeader: x\r\n\r\n".encode() + data
+    monkeypatch.setattr(
+        updater.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, code, stdout, b""),
+    )
+    if status == 200:
+        assert updater.fetch_release(TAG) == fixture_release(TAG)
+    elif status == 404:
+        assert updater.fetch_release(TAG) is None
+    else:
+        with pytest.raises(ValueError):
+            updater.fetch_release(TAG)
