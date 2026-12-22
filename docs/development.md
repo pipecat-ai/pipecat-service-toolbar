@@ -362,8 +362,9 @@ gh release edit v<version> --draft=false
 ```
 
 Create the release as a draft with the files attached, and publish it only after the draft looks right.
-This repository can have GitHub's immutable releases on (`gh api repos/pipecat-ai/pipecat-service-toolbar/immutable-releases`
-shows `enabled`). Then a published release cannot gain or lose assets, and its tag name is reserved for good: it
+Enable GitHub's immutable releases before publishing an updater-enabled release
+(`gh api repos/pipecat-ai/pipecat-service-toolbar/immutable-releases` must report `enabled: true`). Then a
+published release cannot gain or lose assets, and its tag name is reserved for good: it
 cannot be reused for a release even after the release is deleted, and turning the setting off does not lift
 that. Never publish first and attach the DMG afterwards. `/skein:release` publishes without assets, so do not use it
 for an app release; use the commands above. 0.5.0 was lost this way and shipped as `v0.5.0-b476`.
@@ -383,8 +384,9 @@ name then ends in `-TESTBUNDLE`. A rehearsal may overwrite an earlier rehearsal.
 The app embeds the pinned Sparkle framework from SwiftPM. Only Developer ID release builds configure
 the production feed. The feed at `https://pipecat-ai.github.io/pipecat-service-toolbar/appcast.xml`
 and the versioned GitHub release DMG both carry Ed25519 signatures. Sparkle authenticates the feed,
-verifies the archive before extraction and checks the replacement app's signature. Package updates
-and key rotation before extraction are disabled. A normal app update preserves the bundle identifier,
+verifies the archive before extraction and checks the replacement app's signature. Feed signing failures
+never expire (`SUSignedFeedFailureExpirationInterval` is numeric zero). Package updates and key rotation
+before extraction are disabled. A normal app update preserves the bundle identifier,
 model caches and app data. The first update-enabled release must be installed from its DMG.
 
 **Signing setup.** The dedicated Keychain account is `ai.pipecat.ServiceToolbar`. The public key is
@@ -403,10 +405,11 @@ release Mac with `-f <private-file>`. Remove temporary exports after confirming 
 commit exported keys or print them. The updater's trust key is separate from the Apple signing key.
 
 **Publish the feed.** Configure the repository's GitHub Pages source to GitHub Actions once. After
-publishing the stable release and verifying its assets, run `just app-appcast v<version>` on the
+publishing the stable immutable release and verifying its assets, run `just app-appcast v<version>` on the
 release Mac. This downloads the canonical DMG and its checksum from the published release, verifies
 the checksum, notarization, bundle configuration and Keychain key, and generates a signed appcast
-with embedded release notes. Only `updates/appcast.xml` is written, after verification of both
+with embedded release notes. The release's GitHub API metadata must report `immutable: true` before
+any asset is signed. Only `updates/appcast.xml` is written, after verification of both
 signatures and the enclosure URL. Commit this file on a focused branch and merge the PR. The Pages
 workflow deploys the exact signed bytes from `main`; confirm the public feed matches the committed
 file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequent feed must

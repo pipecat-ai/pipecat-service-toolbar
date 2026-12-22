@@ -23,7 +23,7 @@ extraction provenance and compatibility: docs/migration.md.
   servers'). Build numbers only increase. Only a release PR changes app-version.json, as its last
   commit; feature PRs add notes under `## [Unreleased]`. Build and tag that bump commit, not the
   merge commit (docs/development.md "Release PR").
-- Sparkle update metadata: after publishing a stable notarized DMG, run `just app-appcast v<version>`
+- Sparkle update metadata: after publishing a stable immutable notarized DMG, run `just app-appcast v<version>`
   with the dedicated signing key in the login Keychain. Commit only the signed appcast and public
   key. Keep the production feed disabled in developer and tester builds. See
   docs/development.md "Software updates".

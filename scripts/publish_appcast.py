@@ -16,6 +16,7 @@ import plistlib
 import re
 import subprocess
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -47,6 +48,7 @@ def release_asset(release: dict, tag: str) -> tuple[str, int]:
         and release.get("prerelease") is False,
         "Release must be published and stable",
     )
+    require(release.get("immutable") is True, "Release must be immutable")
     pattern = re.compile(rf"Pipecat-Service-Toolbar-{re.escape(tag[1:])}-b([1-9]\d*)\.dmg")
     uploaded = {a["name"]: a for a in release["assets"] if a.get("state") == "uploaded"}
     matches = [(name, pattern.fullmatch(name)) for name in uploaded if pattern.fullmatch(name)]
@@ -63,11 +65,24 @@ def verify_checksum(dmg: Path) -> None:
     require(checksum == f"{digest}  {dmg.name}", "Downloaded DMG checksum mismatch")
 
 
+def detach_volume(mount: Path) -> None:
+    # Gatekeeper and Spotlight can briefly hold an assessed read-only image busy.
+    # Match the bounded retry and forced-detach policy in package_dmg.sh.
+    for attempt in range(3):
+        try:
+            run("hdiutil", "detach", "-quiet", mount)
+            return
+        except subprocess.CalledProcessError:
+            if attempt < 2:
+                time.sleep(2)
+    run("hdiutil", "detach", "-force", "-quiet", mount)
+
+
 def verify_app(dmg: Path, mount: Path, tag: str, build: int, key: str, team: str) -> None:
     run("xcrun", "stapler", "validate", dmg)
     run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature", dmg)
     mount.mkdir()
-    run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
+    run("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg)
     try:
         app = mount / "Pipecat Service Toolbar.app"
         run(ROOT / "scripts/verify_release_signature.sh", app, team)
@@ -88,9 +103,18 @@ def verify_app(dmg: Path, mount: Path, tag: str, build: int, key: str, team: str
             "SUAllowsKeyRotationBeforeExtraction": False,
         }
         for setting, value in expected.items():
-            require(info.get(setting) == value, f"Release bundle has unexpected {setting}")
+            actual = info.get(setting)
+            require(
+                type(actual) is type(value) and actual == value,
+                f"Release bundle has unexpected {setting}",
+            )
+        expiration = info.get("SUSignedFeedFailureExpirationInterval")
+        require(
+            type(expiration) in (int, float) and expiration == 0,
+            "Release bundle must set SUSignedFeedFailureExpirationInterval to numeric zero",
+        )
     finally:
-        run("hdiutil", "detach", mount)
+        detach_volume(mount)
 
 
 def feed_builds(feed: Path) -> list[int]:

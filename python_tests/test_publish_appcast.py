@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import plistlib
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,7 @@ def release(*names: str, **flags) -> dict:
         "tag_name": TAG,
         "draft": False,
         "prerelease": False,
+        "immutable": True,
         "assets": [{"name": name, "state": "uploaded"} for name in names],
         **flags,
     }
@@ -41,6 +44,81 @@ def test_only_canonical_stable_release_dmg_is_selected():
 def test_refuses_unpublished_or_ambiguous_updates(metadata, tag):
     with pytest.raises(ValueError):
         updater.release_asset(metadata, tag)
+
+
+@pytest.mark.parametrize("immutable", [False, None, "true", 1])
+def test_refuses_mutable_release(immutable):
+    metadata = release(NAME, NAME + ".sha256", immutable=immutable)
+    with pytest.raises(ValueError, match="immutable"):
+        updater.release_asset(metadata, TAG)
+
+
+def test_refuses_release_without_immutability_metadata():
+    metadata = release(NAME, NAME + ".sha256")
+    del metadata["immutable"]
+    with pytest.raises(ValueError, match="immutable"):
+        updater.release_asset(metadata, TAG)
+
+
+@pytest.mark.parametrize("expiration", [0, 0.0, None, False, "0", 1, -1, 1728000])
+def test_verify_app_requires_nonexpiring_signed_feed(tmp_path, monkeypatch, expiration):
+    mount = tmp_path / "mounted"
+    key = "A" * 43 + "="
+    calls = []
+
+    def run(*args):
+        calls.append(args)
+        if args[:2] == ("hdiutil", "attach"):
+            contents = mount / "Pipecat Service Toolbar.app/Contents"
+            contents.mkdir(parents=True)
+            info = {
+                "CFBundleIdentifier": updater.BUNDLE_ID,
+                "CFBundleShortVersionString": TAG[1:],
+                "CFBundleVersion": "480",
+                "SUFeedURL": updater.FEED_URL,
+                "SUPublicEDKey": key,
+                "SURequireSignedFeed": True,
+                "SURequireFeedBundleIdentifier": True,
+                "SUVerifyUpdateBeforeExtraction": True,
+                "SUAllowsPackageUpdates": False,
+                "SUAllowsKeyRotationBeforeExtraction": False,
+            }
+            if expiration is not None:
+                info["SUSignedFeedFailureExpirationInterval"] = expiration
+            (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+
+    monkeypatch.setattr(updater, "run", run)
+    if type(expiration) in (int, float) and expiration == 0:
+        updater.verify_app(tmp_path / NAME, mount, TAG, 480, key, "ABCDE12345")
+    else:
+        with pytest.raises(ValueError, match="SUSignedFeedFailureExpirationInterval"):
+            updater.verify_app(tmp_path / NAME, mount, TAG, 480, key, "ABCDE12345")
+    assert calls[-1][:2] == ("hdiutil", "detach")
+
+
+@pytest.mark.parametrize("busy_attempts", [0, 1, 2, 3, 4])
+def test_detach_retries_busy_volume_then_forces(tmp_path, monkeypatch, busy_attempts):
+    attempts = []
+    sleeps = []
+    mount = tmp_path / "mount"
+
+    def run(*args):
+        attempts.append(args)
+        if len(attempts) <= busy_attempts:
+            raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(updater, "run", run)
+    monkeypatch.setattr(updater.time, "sleep", sleeps.append)
+    if busy_attempts == 4:
+        with pytest.raises(subprocess.CalledProcessError):
+            updater.detach_volume(mount)
+    else:
+        updater.detach_volume(mount)
+    assert len(attempts) == min(busy_attempts + 1, 4)
+    assert all(call[-1] == mount for call in attempts)
+    assert all("-force" not in call for call in attempts[:3])
+    assert ("-force" in attempts[-1]) == (busy_attempts >= 3)
+    assert sleeps == [2] * min(busy_attempts, 2)
 
 
 def test_checksum_matches_exact_download(tmp_path: Path):

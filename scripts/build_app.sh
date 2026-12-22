@@ -100,6 +100,7 @@ if [[ "$SIGN_MODE" == release ]]; then
     /usr/libexec/PlistBuddy -c 'Add :SUEnableAutomaticChecks bool true' "$APP/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c 'Add :SUAutomaticallyUpdate bool false' "$APP/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c 'Add :SURequireSignedFeed bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUSignedFeedFailureExpirationInterval integer 0' "$APP/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c 'Add :SURequireFeedBundleIdentifier bool true' "$APP/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c 'Add :SUVerifyUpdateBeforeExtraction bool true' "$APP/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c 'Add :SUAllowsPackageUpdates bool false' "$APP/Contents/Info.plist"

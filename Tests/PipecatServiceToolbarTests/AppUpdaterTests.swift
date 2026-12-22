@@ -9,6 +9,7 @@ struct AppUpdaterTests {
             "SUFeedURL": "https://pipecat-ai.github.io/pipecat-service-toolbar/appcast.xml",
             "SUPublicEDKey": Data(repeating: 0, count: 32).base64EncodedString(),
             "SURequireSignedFeed": true,
+            "SUSignedFeedFailureExpirationInterval": 0,
             "SURequireFeedBundleIdentifier": true,
             "SUVerifyUpdateBeforeExtraction": true,
             "SUAllowsPackageUpdates": false,
@@ -18,6 +19,17 @@ struct AppUpdaterTests {
 
     @Test func releaseSettingsEnableUpdater() {
         #expect(AppUpdater.isConfigured(releaseSettings))
+    }
+
+    @Test func signingFailureNeverExpires() {
+        for value: Any in [1, -1, 1_728_000, false, "0"] {
+            var altered = releaseSettings
+            altered["SUSignedFeedFailureExpirationInterval"] = value
+            #expect(!AppUpdater.isConfigured(altered))
+        }
+        var realZero = releaseSettings
+        realZero["SUSignedFeedFailureExpirationInterval"] = 0.0
+        #expect(AppUpdater.isConfigured(realZero))
     }
 
     @Test func missingOrInsecureSettingsDisableUpdater() {

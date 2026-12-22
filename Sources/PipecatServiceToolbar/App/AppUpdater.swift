@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreFoundation
 import Sparkle
 
 /// The release bundle opts into Sparkle through signed Info.plist settings.
@@ -33,7 +34,9 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         guard let feed = info["SUFeedURL"] as? String,
             let url = URL(string: feed), url.scheme == "https", url.host != nil,
             let key = info["SUPublicEDKey"] as? String,
-            Data(base64Encoded: key)?.count == 32
+            Data(base64Encoded: key)?.count == 32,
+            let expiration = info["SUSignedFeedFailureExpirationInterval"] as? NSNumber,
+            CFGetTypeID(expiration) != CFBooleanGetTypeID(), expiration.doubleValue == 0
         else { return false }
         return info["SURequireSignedFeed"] as? Bool == true
             && info["SURequireFeedBundleIdentifier"] as? Bool == true
