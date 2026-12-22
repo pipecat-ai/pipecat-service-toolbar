@@ -319,13 +319,9 @@ def require_deployable(candidate: bytes, build: int, previous: bytes, key: bytes
     )
 
 
-def validate_deployment() -> None:
-    key = committed_key()
-    candidate = FEED.read_bytes()
-    metadata = authenticated_feed(candidate, key)
-    tag, build, _, _, _ = metadata
-    release = json.loads(run("gh", "api", f"repos/{REPO}/releases/tags/{tag}"))
-    verify_release_metadata(metadata, release)
+def progression_baselines():
+    if FEED.exists():
+        yield FEED.read_bytes()
     # Each merge contributes its first-parent tree. Only authenticated canonical
     # feeds count, even if their immutable release was subsequently removed.
     git = ["git", "-C", ROOT]
@@ -333,11 +329,21 @@ def validate_deployment() -> None:
     for revision in history.splitlines():
         entry = run(*git, "ls-tree", revision, "--", "updates/appcast.xml")
         if entry:
-            previous = subprocess.check_output([*git, "show", f"{revision}:updates/appcast.xml"])
-            require_deployable(candidate, build, previous, key)
+            yield subprocess.check_output([*git, "show", f"{revision}:updates/appcast.xml"])
     published = live_feed()
     if published is not None:
-        require_deployable(candidate, build, published, key)
+        yield published
+
+
+def validate_deployment() -> None:
+    key = committed_key()
+    candidate = FEED.read_bytes()
+    metadata = authenticated_feed(candidate, key)
+    tag, build, _, _, _ = metadata
+    release = json.loads(run("gh", "api", f"repos/{REPO}/releases/tags/{tag}"))
+    verify_release_metadata(metadata, release)
+    for previous in progression_baselines():
+        require_deployable(candidate, build, previous, key)
 
 
 def verify_feed(feed: Path, dmg: Path, tag: str, build: int, key: bytes, release: dict) -> None:
@@ -363,8 +369,8 @@ def publish(tag: str) -> None:
     )
     release = json.loads(run("gh", "api", f"repos/{REPO}/releases/tags/{tag}"))
     name, build = release_asset(release, tag)
-    if FEED.exists():
-        require_newer_build(build, FEED.read_bytes(), public_key)
+    for previous in progression_baselines():
+        require_newer_build(build, previous, public_key)
     with tempfile.TemporaryDirectory(prefix="appcast-", dir=FEED.parent) as temp:
         scratch = Path(temp)
         downloads = scratch / "downloads"
@@ -407,11 +413,8 @@ def publish(tag: str) -> None:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             require(committed_key() == public_key, "Update public key changed during publication")
-            if FEED.exists():
-                require_newer_build(build, FEED.read_bytes(), public_key)
-            published = live_feed()
-            if published is not None:
-                require_newer_build(build, published, public_key)
+            for previous in progression_baselines():
+                require_newer_build(build, previous, public_key)
             generated.replace(FEED)
         finally:
             os.close(descriptor)

@@ -417,12 +417,13 @@ the candidate against the committed Ed25519 public key, canonical release metada
 The publisher and Pages use OpenSSL 3 or later for public-key verification (install it on the release
 Mac if needed). Release builds, publication and deployment require full Git history and the public
 key from its first committed first-parent revision. Rotation requires a separately reviewed migration.
-Only authenticated canonical prior first-parent feed revisions and the currently served
-feed constrain build progression; invalid prior bytes can be replaced. An identical signed same-build
+Only authenticated canonical worktree, prior first-parent feed revisions and currently served
+feeds constrain build progression; invalid prior bytes can be replaced. The publisher checks these
+baselines before downloading artifacts and again under its publication lock. An identical signed same-build
 replay is allowed by Pages. The first published
 feed may have no previous public feed (HTTP 404). Confirm the public feed matches the committed
 file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequent feed must
-advertise a higher build number.
+advertise a strictly higher build number than every authenticated baseline.
 
 **Acceptance before first publication.** On an isolated test Mac or separate test user, create a scratch
 source tree from `git archive HEAD` in a new directory and a private HTTPS static-file origin trusted by that test user. Use a unique test Keychain

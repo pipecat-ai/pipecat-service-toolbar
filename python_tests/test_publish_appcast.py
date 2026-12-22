@@ -333,7 +333,23 @@ def test_candidate_requires_release_metadata(signed_feed, metadata):
 
 
 @pytest.mark.parametrize(
-    "failure", [None, "signature", "concurrent", "published", "invalid-local", "invalid-live"]
+    "failure",
+    [
+        None,
+        "signature",
+        "concurrent",
+        "published",
+        "invalid-local",
+        "invalid-live",
+        "historical",
+        "historical-equal",
+        "historical-deleted",
+        "historical-invalid",
+        "concurrent-history",
+        "concurrent-live",
+        "equal-local",
+        "equal-live",
+    ],
 )
 def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, failure, signed_feed):
     sign, public = signed_feed
@@ -343,14 +359,61 @@ def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, fa
     old = sign(479)
     higher = sign(481)
     candidate = sign(480)
-    feed.write_bytes(b"invalid" if failure == "invalid-local" else old)
+    feed.write_bytes(
+        b"invalid"
+        if failure in {"invalid-local", "historical"}
+        else candidate
+        if failure == "equal-local"
+        else old
+    )
+    original = feed.read_bytes()
     key = base64.b64encode(public).decode()
     (updates / "public-key.txt").write_text(key)
     monkeypatch.setattr(updater, "ROOT", tmp_path)
     monkeypatch.setattr(updater, "FEED", feed)
     monkeypatch.setenv("APPLE_TEAM_ID", "ABCDE12345")
+    git = [
+        "git",
+        "-C",
+        tmp_path,
+        "-c",
+        "user.name=Test Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+    ]
+
+    def commit_feed(data):
+        existing = feed.read_bytes()
+        feed.write_bytes(data)
+        subprocess.run([*git, "add", "updates/appcast.xml"], check=True)
+        subprocess.run([*git, "commit", "-qm", "Feed revision"], check=True)
+        feed.write_bytes(existing)
+
+    subprocess.run([*git, "init", "-q"], check=True)
+    commit_feed(
+        higher
+        if failure in {"historical", "historical-deleted"}
+        else candidate
+        if failure == "historical-equal"
+        else higher.replace(b"481", b"999")
+        if failure == "historical-invalid"
+        else old
+    )
+    if failure == "historical":
+        commit_feed(b"invalid")
+    elif failure == "historical-deleted":
+        subprocess.run([*git, "rm", "-f", "updates/appcast.xml"], check=True)
+        subprocess.run([*git, "commit", "-qm", "Remove feed"], check=True)
+
+    live = {"published": higher, "invalid-live": b"invalid", "equal-live": candidate}.get(failure)
+    generated = False
 
     def run(*args):
+        nonlocal live, generated
+        if args[0] == "git":
+            return subprocess.check_output(args, text=True).strip()
         if args[0] == updater.TOOLS / "generate_keys":
             return key
         if args[:2] == ("gh", "api"):
@@ -361,30 +424,45 @@ def test_publish_replaces_feed_only_after_verification(tmp_path, monkeypatch, fa
             checksum = hashlib.sha256(b"test DMG").hexdigest()
             (path / (NAME + ".sha256")).write_text(f"{checksum}  {NAME}\n")
         if args[0] == updater.TOOLS / "generate_appcast":
+            generated = True
             (args[-1] / "appcast.xml").write_bytes(
                 b"invalid" if failure == "signature" else candidate
             )
             if failure == "concurrent":
                 feed.write_bytes(higher)
+            if failure == "concurrent-history":
+                commit_feed(higher)
+            if failure == "concurrent-live":
+                live = higher
         return ""
 
     monkeypatch.setattr(updater, "run", run)
-    monkeypatch.setattr(
-        updater,
-        "live_feed",
-        lambda: (
-            higher if failure == "published" else b"invalid" if failure == "invalid-live" else None
-        ),
-    )
+    monkeypatch.setattr(updater, "live_feed", lambda: live)
     monkeypatch.setattr(updater, "verify_app", lambda *args: None)
-    if failure in {"signature", "concurrent", "published"}:
+    preflight_failures = {
+        "published",
+        "historical",
+        "historical-equal",
+        "historical-deleted",
+        "equal-local",
+        "equal-live",
+    }
+    locked_failures = {"signature", "concurrent", "concurrent-history", "concurrent-live"}
+    if failure in preflight_failures | locked_failures:
         with pytest.raises(ValueError, match="footer" if failure == "signature" else "exceed"):
             updater.publish(TAG)
-        assert feed.read_bytes() == (higher if failure == "concurrent" else old)
+        if failure == "historical-deleted":
+            assert not feed.exists()
+        else:
+            assert feed.read_bytes() == (higher if failure == "concurrent" else original)
+        assert generated == (failure in locked_failures)
     else:
         updater.publish(TAG)
         assert feed.read_bytes() == candidate
-    assert sorted(p.name for p in updates.iterdir()) == ["appcast.xml", "public-key.txt"]
+    expected = (
+        ["public-key.txt"] if failure == "historical-deleted" else ["appcast.xml", "public-key.txt"]
+    )
+    assert sorted(p.name for p in updates.iterdir()) == expected
 
 
 @pytest.mark.parametrize("entry", ["alternate.app", ".hidden", "folder"])
@@ -499,6 +577,8 @@ def test_dmg_signature_requires_team_and_developer_id(monkeypatch, tmp_path):
         ([481, 480], 479, False),
         ([479, 480], 481, False),
         ([479, 480], 480, True),
+        ([479, 480], "same-build-changed", False),
+        (["same-build-changed", 480], None, False),
         (["malformed", "unsigned", "tampered", 480], "malformed", True),
         ([479, "tampered", 480], "unsigned", True),
         ([481, "malformed", 480], "tampered", False),
@@ -523,6 +603,8 @@ def test_validate_deployment_checks_history_and_live_feed(
             return sign(999).split(b"<!-- sparkle-signatures:")[0]
         if number == "tampered":
             return sign(481).replace(b"481", b"999")
+        if number == "same-build-changed":
+            return sign(480, suffix="<!-- other signed bytes -->")
         return sign(number)
 
     def live_bytes():
