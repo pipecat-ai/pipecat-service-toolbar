@@ -374,6 +374,12 @@ def test_verify_accepts_a_release_signature(tmp_path, fake_app):
     assert r.returncode == 0, r.stderr
 
 
+def test_verify_accepts_signature_with_large_detail_tail(tmp_path, fake_app):
+    dv = _GOOD_DV + "signature detail\n" * 100_000
+    r = _verify(tmp_path, fake_app, dv=dv)
+    assert r.returncode == 0, r.stderr
+
+
 def test_verify_accepts_no_entitlements(tmp_path, fake_app):
     # The nested uv has none: codesign prints nothing and succeeds.
     r = _verify(tmp_path, fake_app, ent="")

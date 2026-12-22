@@ -38,20 +38,21 @@ check() {
         return
     fi
     info="$(codesign -dvvv "$path" 2>&1)" || { fail "$label" "codesign -dvvv failed"; return; }
-    first_authority="$(printf '%s\n' "$info" | grep -m1 '^Authority=' || true)"
+    # A short-circuiting grep can close a pipe early and trip pipefail on printf.
+    first_authority="$(grep -m1 '^Authority=' <<< "$info" || true)"
     case "$first_authority" in
         "Authority=Developer ID Application: "*) ;;
         *) fail "$label" "not signed with a Developer ID Application certificate (${first_authority:-no authority})" ;;
     esac
-    printf '%s\n' "$info" | grep -qx 'Authority=Developer ID Certification Authority' \
+    grep -qx 'Authority=Developer ID Certification Authority' <<< "$info" \
         || fail "$label" "certificate chain lacks Developer ID Certification Authority"
-    printf '%s\n' "$info" | grep -qx 'Authority=Apple Root CA' \
+    grep -qx 'Authority=Apple Root CA' <<< "$info" \
         || fail "$label" "certificate chain lacks Apple Root CA"
-    printf '%s\n' "$info" | grep -qx "TeamIdentifier=$team" \
+    grep -qx "TeamIdentifier=$team" <<< "$info" \
         || fail "$label" "TeamIdentifier is not $team"
-    printf '%s\n' "$info" | grep -q '^CodeDirectory .*flags=.*(runtime)' \
+    grep -q '^CodeDirectory .*flags=.*(runtime)' <<< "$info" \
         || fail "$label" "hardened runtime flag missing"
-    printf '%s\n' "$info" | grep -q '^Timestamp=' \
+    grep -q '^Timestamp=' <<< "$info" \
         || fail "$label" "no secure timestamp (built with --timestamp=none?)"
     # No entitlements is an empty, successful read; a failed read must not pass as "none".
     if ! entitlements="$(codesign -d --entitlements - --xml "$path" 2>/dev/null)"; then
@@ -65,7 +66,7 @@ check() {
         *com.apple.security.cs.disable-library-validation*) fail "$label" "has the disable-library-validation entitlement" ;;
     esac
     if [[ "$label" == "app" ]]; then
-        printf '%s\n' "$info" | grep -qxF "Identifier=$BUNDLE_ID_EXPECTED" \
+        grep -qxF "Identifier=$BUNDLE_ID_EXPECTED" <<< "$info" \
             || fail "$label" "Identifier is not $BUNDLE_ID_EXPECTED"
     fi
 }
