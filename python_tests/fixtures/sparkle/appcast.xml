@@ -1,0 +1,6 @@
+<?xml version="1.0"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><sparkle:bundleIdentifier>ai.pipecat.ServiceToolbar</sparkle:bundleIdentifier><item><sparkle:version>480</sparkle:version><sparkle:shortVersionString>0.8.0</sparkle:shortVersionString><enclosure url="https://github.com/pipecat-ai/pipecat-service-toolbar/releases/download/v0.8.0/Pipecat-Service-Toolbar-0.8.0-b480.dmg" length="8" sparkle:edSignature="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: y1CQeZWQRN5eH3zZO0Jkz9FLeGsemAOsmuH8+JY0qfI3tWZBzMst8aPpB1vMnd5qwA8fmk+5EET/09qdW8bNBA==
+length: 815
+-->

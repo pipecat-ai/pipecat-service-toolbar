@@ -15,6 +15,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -22,6 +23,7 @@ import xml.etree.ElementTree as ET
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from pathlib import Path
+from functools import cache
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "pipecat-ai/pipecat-service-toolbar"
@@ -148,18 +150,135 @@ def verify_app(dmg: Path, mount: Path, tag: str, build: int, key: str, team: str
         detach_volume(mount)
 
 
-def feed_builds(feed: Path) -> list[int]:
-    return parse_builds(feed.read_bytes())
+@cache
+def openssl_command() -> str:
+    paths = [
+        shutil.which("openssl"),
+        "/opt/homebrew/opt/openssl@3/bin/openssl",
+        "/usr/local/opt/openssl@3/bin/openssl",
+    ]
+    for path in paths:
+        if path and Path(path).is_file():
+            version = subprocess.check_output([path, "version"], text=True)
+            match = re.match(r"OpenSSL ([0-9]+)\.", version)
+            if match and int(match[1]) >= 3:
+                return path
+    raise RuntimeError(
+        "OpenSSL 3 or newer required for Ed25519 verification (brew install openssl@3)"
+    )
 
 
-def parse_builds(data: bytes) -> list[int]:
-    builds = [int(item.text) for item in ET.fromstring(data).findall(f"./channel/item/{NS}version")]
-    require(len(builds) == 1 and builds[0] > 0, "Expected one positive appcast build")
-    return builds
+def verify_signature(data: bytes, signature: bytes, key: bytes) -> None:
+    require(len(signature) == 64, "Invalid Ed25519 signature length")
+    require(len(key) == 32, "Invalid update public key")
+    with tempfile.TemporaryDirectory() as temp:
+        scratch = Path(temp)
+        # RFC 8410 SubjectPublicKeyInfo prefix for a raw Ed25519 public key.
+        (scratch / "key").write_bytes(bytes.fromhex("302a300506032b6570032100") + key)
+        (scratch / "content").write_bytes(data)
+        (scratch / "signature").write_bytes(signature)
+        result = subprocess.run(
+            [
+                openssl_command(),
+                "pkeyutl",
+                "-verify",
+                "-pubin",
+                "-keyform",
+                "DER",
+                "-inkey",
+                scratch / "key",
+                "-rawin",
+                "-in",
+                scratch / "content",
+                "-sigfile",
+                scratch / "signature",
+            ],
+            capture_output=True,
+            check=False,
+        )
+    if result.returncode != 0:
+        if b"Signature Verification Failure" in result.stdout:
+            raise ValueError("Invalid appcast signature")
+        raise RuntimeError("OpenSSL Ed25519 verification failed; require OpenSSL 3 or newer")
 
 
-def require_newer_build(build: int, feed: Path) -> None:
-    require(build > max(feed_builds(feed)), "New release build must exceed the published feed")
+def committed_key() -> bytes:
+    key = base64.b64decode((ROOT / "updates/public-key.txt").read_text().strip(), validate=True)
+    if len(key) != 32:
+        raise RuntimeError("Invalid committed update key")
+    return key
+
+
+def authenticated_feed(data: bytes, key: bytes) -> tuple[str, int, str, int, str]:
+    # Match the canonical footer emitted by Sparkle 2.11.0 signAppcast.
+    content, separator, footer = data.rpartition(b"<!-- sparkle-signatures:\n")
+    match = re.fullmatch(rb"edSignature: ([A-Za-z0-9+/=]+)\nlength: ([1-9][0-9]*)\n-->\n", footer)
+    require(bool(separator) and match is not None, "Missing or malformed signed appcast footer")
+    require(int(match[2]) == len(content), "Appcast signed length mismatch")
+    verify_signature(content, base64.b64decode(match[1], validate=True), key)
+    root = ET.fromstring(content)
+    channels = root.findall("channel")
+    require(root.tag == "rss" and len(channels) == 1, "Expected one RSS channel")
+    channel = channels[0]
+    require(
+        [node.text for node in channel.findall(f"{NS}bundleIdentifier")] == [BUNDLE_ID],
+        "Wrong appcast bundle ID",
+    )
+    items = channel.findall("item")
+    require(len(items) == 1, "Expected exactly one stable update")
+    item = items[0]
+    versions = item.findall(f"{NS}shortVersionString")
+    builds = item.findall(f"{NS}version")
+    require(len(versions) == len(builds) == 1, "Expected one appcast version and build")
+    version = versions[0].text or ""
+    build_text = builds[0].text or ""
+    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is not None, "Invalid stable version")
+    require(re.fullmatch(r"[1-9][0-9]*", build_text) is not None, "Invalid appcast build")
+    tag = f"v{version}"
+    build = int(build_text)
+    name = f"Pipecat-Service-Toolbar-{version}-b{build}.dmg"
+    enclosures = item.findall("enclosure")
+    require(
+        len(enclosures) == 1 and len(list(item.iter("enclosure"))) == 1,
+        "Expected one full update enclosure",
+    )
+    enclosure = enclosures[0]
+    require(enclosure.get("url") == f"{RELEASES}/download/{tag}/{name}", "Wrong update URL")
+    length = enclosure.get("length", "")
+    require(re.fullmatch(r"[1-9][0-9]*", length) is not None, "Wrong update length")
+    signature = enclosure.get(f"{NS}edSignature", "")
+    require(len(base64.b64decode(signature, validate=True)) == 64, "Invalid archive signature")
+    require(
+        not any(
+            enclosure.get(f"{NS}{attribute}") is not None
+            for attribute in ("version", "shortVersionString", "deltaFrom", "installationType")
+        ),
+        "Unexpected enclosure update metadata",
+    )
+    require(item.find(f"{NS}channel") is None, "Expected stable update channel")
+    return tag, build, name, int(length), signature
+
+
+def verify_release_metadata(metadata: tuple[str, int, str, int, str], release: dict) -> None:
+    tag, build, name, length, _ = metadata
+    require(release_asset(release, tag) == (name, build), "Unexpected release asset")
+    assets = [asset for asset in release["assets"] if asset["name"] == name]
+    require(
+        len(assets) == 1 and type(assets[0].get("size")) is int and assets[0]["size"] == length,
+        "Appcast length differs from published release",
+    )
+
+
+def baseline_build(data: bytes, key: bytes) -> int | None:
+    try:
+        return authenticated_feed(data, key)[1]
+    except (ValueError, ET.ParseError):
+        return None
+
+
+def require_newer_build(build: int, data: bytes, key: bytes) -> None:
+    old = baseline_build(data, key)
+    require(old is None or build > old, "New release build must exceed the published feed")
 
 
 def live_feed() -> bytes | None:
@@ -173,57 +292,51 @@ def live_feed() -> bytes | None:
         raise
 
 
-def require_deployable(candidate: bytes, previous: bytes) -> None:
-    build = parse_builds(candidate)[0]
-    old = parse_builds(previous)[0]
+def require_deployable(candidate: bytes, build: int, previous: bytes, key: bytes) -> None:
+    old = baseline_build(previous, key)
     require(
-        build > old or candidate == previous,
+        old is None or build > old or candidate == previous,
         "Deployment would roll back or replace an existing build",
     )
 
 
 def validate_deployment() -> None:
+    key = committed_key()
     candidate = FEED.read_bytes()
-    parse_builds(candidate)
-    # Never let an old workflow or an eventually consistent CDN erase a build
-    # previously accepted into main. Each merge contributes its first-parent tree.
+    metadata = authenticated_feed(candidate, key)
+    tag, build, _, _, _ = metadata
+    release = json.loads(run("gh", "api", f"repos/{REPO}/releases/tags/{tag}"))
+    verify_release_metadata(metadata, release)
+    # Each merge contributes its first-parent tree. Only authenticated canonical
+    # feeds count, even if their immutable release was subsequently removed.
     history = run("git", "log", "--first-parent", "--format=%H", "--", "updates/appcast.xml")
     for revision in history.splitlines():
         entry = run("git", "ls-tree", revision, "--", "updates/appcast.xml")
         if entry:
             previous = subprocess.check_output(["git", "show", f"{revision}:updates/appcast.xml"])
-            require_deployable(candidate, previous)
+            require_deployable(candidate, build, previous, key)
     published = live_feed()
     if published is not None:
-        require_deployable(candidate, published)
+        require_deployable(candidate, build, published, key)
 
 
-def verify_feed(feed: Path, dmg: Path, tag: str, build: int) -> None:
-    run(TOOLS / "sign_update", "--account", ACCOUNT, "--verify", feed)
-    channel = ET.parse(feed).find("channel")
-    require(channel is not None, "Appcast has no channel")
-    require(channel.findtext(f"{NS}bundleIdentifier") == BUNDLE_ID, "Wrong appcast bundle ID")
-    require(feed_builds(feed) == [build], "Unexpected appcast build number")
-    items = channel.findall("item")
-    require(len(items) == 1, "Expected exactly one stable update")
-    item = items[0]
-    require(item.findtext(f"{NS}shortVersionString") == tag[1:], "Wrong appcast version")
-    enclosures = item.findall("enclosure")
-    require(len(enclosures) == 1, "Expected one full update enclosure")
-    enclosure = enclosures[0]
-    require(enclosure.get("url") == f"{RELEASES}/download/{tag}/{dmg.name}", "Wrong update URL")
-    require(enclosure.get("length") == str(dmg.stat().st_size), "Wrong update length")
-    signature = enclosure.get(f"{NS}edSignature")
-    require(bool(signature), "Missing archive signature")
-    run(TOOLS / "sign_update", "--account", ACCOUNT, "--verify", dmg, signature)
+def verify_feed(feed: Path, dmg: Path, tag: str, build: int, key: bytes, release: dict) -> None:
+    metadata = authenticated_feed(feed.read_bytes(), key)
+    verify_release_metadata(metadata, release)
+    require(
+        metadata[:4] == (tag, build, dmg.name, dmg.stat().st_size),
+        "Unexpected appcast release identity",
+    )
+    run(TOOLS / "sign_update", "--account", ACCOUNT, "--verify", dmg, metadata[4])
 
 
 def publish(tag: str) -> None:
     require(re.fullmatch(r"v\d+\.\d+\.\d+", tag) is not None, "Expected a stable vX.Y.Z tag")
     team = os.environ.get("APPLE_TEAM_ID", "")
     require(re.fullmatch(r"[A-Z0-9]{10}", team) is not None, "Missing release APPLE_TEAM_ID")
-    key = (ROOT / "updates/public-key.txt").read_text().strip()
-    require(len(base64.b64decode(key, validate=True)) == 32, "Invalid embedded update public key")
+    openssl_command()
+    public_key = committed_key()
+    key = base64.b64encode(public_key).decode()
     require(
         run(TOOLS / "generate_keys", "--account", ACCOUNT, "-p") == key,
         "Keychain public key differs from the committed update key",
@@ -231,8 +344,7 @@ def publish(tag: str) -> None:
     release = json.loads(run("gh", "api", f"repos/{REPO}/releases/tags/{tag}"))
     name, build = release_asset(release, tag)
     if FEED.exists():
-        run(TOOLS / "sign_update", "--account", ACCOUNT, "--verify", FEED)
-        require_newer_build(build, FEED)
+        require_newer_build(build, FEED.read_bytes(), public_key)
     with tempfile.TemporaryDirectory(prefix="appcast-", dir=FEED.parent) as temp:
         scratch = Path(temp)
         downloads = scratch / "downloads"
@@ -269,20 +381,16 @@ def publish(tag: str) -> None:
             downloads,
         )
         generated = downloads / "appcast.xml"
-        verify_feed(generated, dmg, tag, build)
+        verify_feed(generated, dmg, tag, build, public_key, release)
         # Lock the containing directory rather than the renamed file inode.
         descriptor = os.open(FEED.parent, os.O_RDONLY)
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             if FEED.exists():
-                run(TOOLS / "sign_update", "--account", ACCOUNT, "--verify", FEED)
-                require_newer_build(build, FEED)
+                require_newer_build(build, FEED.read_bytes(), public_key)
             published = live_feed()
             if published is not None:
-                require(
-                    build > parse_builds(published)[0],
-                    "New release build must exceed the published feed",
-                )
+                require_newer_build(build, published, public_key)
             generated.replace(FEED)
         finally:
             os.close(descriptor)
@@ -301,7 +409,7 @@ def main() -> None:
             publish(args.tag)
         else:
             parser.error("a release tag is required")
-    except (OSError, ValueError, subprocess.CalledProcessError, ET.ParseError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, ET.ParseError) as exc:
         parser.exit(1, f"error: {exc}\n")
 
 

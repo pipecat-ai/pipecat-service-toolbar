@@ -413,7 +413,11 @@ with embedded release notes. The release's GitHub API metadata must report `immu
 any asset is signed. Only `updates/appcast.xml` is written, after verification of both
 signatures and the enclosure URL. Commit this file on a focused branch and merge the PR. The Pages
 workflow deploys the exact signed bytes from the current `main`, including on reruns. It checks
-prior first-parent feed revisions and the currently served feed for regressions; the first published
+the candidate against the committed Ed25519 public key, canonical release metadata and asset length.
+The publisher and Pages use OpenSSL 3 or later for public-key verification (install it on the release
+Mac if needed). Only authenticated canonical prior first-parent feed revisions and the currently served
+feed constrain build progression; invalid prior bytes can be replaced. An identical signed same-build
+replay is allowed by Pages. The first published
 feed may have no previous public feed (HTTP 404). Confirm the public feed matches the committed
 file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequent feed must
 advertise a higher build number.

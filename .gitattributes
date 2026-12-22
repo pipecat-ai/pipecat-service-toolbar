@@ -1,2 +1,5 @@
 # Sparkle signs the exact appcast bytes; preserve them during checkout/indexing.
 updates/appcast.xml -text
+
+# The public test fixture is signed by the pinned Sparkle CLI.
+python_tests/fixtures/sparkle/appcast.xml -text
