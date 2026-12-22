@@ -4,10 +4,12 @@ keychain or network is needed. All scripts run under /bin/bash (3.2 on macOS).""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -559,3 +561,72 @@ def test_sign_modes_pick_the_timestamp_and_release_verifies():
 def test_release_scripts_are_executable():
     for script in (RESOLVE, VERIFY, BUILD):
         assert os.access(script, os.X_OK), script
+
+
+@pytest.mark.parametrize("sign_mode", ["dev", "release"])
+@pytest.mark.parametrize("flag", [None, "", "0", "1", "invalid"])
+def test_tester_build_mode_matrix(build_root, bindir, tmp_path, sign_mode, flag):
+    # Run real preflight and build argument construction, stopping at compilation.
+    _stub(
+        bindir,
+        "uv",
+        'if [[ "$*" == *prepare_tools.py* ]]; then '
+        'echo wheel > "${@: -1}/MANIFEST"; '
+        'elif [[ "$*" == *version* ]]; then echo 1; else echo 2; fi\n',
+    )
+    _stub(build_root / "scripts", "fetch_uv.sh", "echo /usr/bin/true\n")
+    _stub(
+        bindir,
+        "swift",
+        'printf "%s\n" "$TOOLBAR_TESTER_BUILD" "$@" > "$STUB_CALLS.swift"\nexit 99\n',
+    )
+    extra = {} if flag is None else {"TOOLBAR_TESTER_BUILD": flag}
+    result = _build(build_root, bindir, tmp_path, SIGN_MODE=sign_mode, APPLE_TEAM_ID=TEAM, **extra)
+    calls = tmp_path / "security-calls.swift"
+    if flag == "invalid" or (flag == "1" and sign_mode == "release"):
+        assert result.returncode == 1
+        assert not calls.exists()
+        message = "must be 0 or 1" if flag == "invalid" else "Release builds require Sparkle"
+        assert message in result.stderr
+        assert not (tmp_path / "security-calls").exists()
+        return
+
+    assert result.returncode == 99, result.stderr
+    expected = [flag or "0", "build", "--package-path", str(build_root)]
+    if flag == "1":
+        expected.extend(["--scratch-path", str(build_root / ".build/tester")])
+    expected.extend(["-c", "release", "--product", "PipecatServiceToolbar"])
+    assert calls.read_text().splitlines() == expected
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or shutil.which("swift") is None, reason="needs macOS Swift"
+)
+@pytest.mark.parametrize("flag", [None, "0", "1"])
+def test_tester_manifest_excludes_sparkle_only_for_tester(tmp_path, flag):
+    # SwiftPM evaluates the actual manifest without resolving or downloading dependencies.
+    shutil.copy(REPO_ROOT / "Package.swift", tmp_path)
+    env = os.environ.copy()
+    env.pop("TOOLBAR_TESTER_BUILD", None)
+    if flag is not None:
+        env["TOOLBAR_TESTER_BUILD"] = flag
+    env["CLANG_MODULE_CACHE_PATH"] = str(tmp_path / "module-cache")
+    result = subprocess.run(
+        ["swift", "package", "--package-path", str(tmp_path), "dump-package"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    targets = json.loads(result.stdout)["targets"]
+    app = next(target for target in targets if target["name"] == "PipecatServiceToolbar")
+    sparkle = any(
+        dependency.get("product", [None])[0] == "Sparkle" for dependency in app["dependencies"]
+    )
+    tester_define = any(
+        setting["kind"].get("define", {}).get("_0") == "TOOLBAR_TESTER_BUILD"
+        for setting in app["settings"]
+    )
+    assert sparkle == (flag != "1")
+    assert tester_define == (flag == "1")
