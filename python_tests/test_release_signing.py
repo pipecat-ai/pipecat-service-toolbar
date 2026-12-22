@@ -661,3 +661,9 @@ def test_tester_manifest_excludes_sparkle_only_for_tester(tmp_path, flag):
     )
     assert sparkle == (flag != "1")
     assert tester_define == (flag == "1")
+    tests = next(target for target in targets if target["name"] == "PipecatServiceToolbarTests")
+    test_tester_define = any(
+        setting["kind"].get("define", {}).get("_0") == "TOOLBAR_TESTER_BUILD"
+        for setting in tests["settings"]
+    )
+    assert test_tester_define == (flag == "1")

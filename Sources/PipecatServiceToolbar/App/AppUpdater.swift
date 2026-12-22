@@ -23,9 +23,11 @@ enum StagedAppUpdate: Equatable {
         self = .skipUnconfirmed(version)
     }
 
-    mutating func observeInstallerNotReported() {
+    mutating func observeInstallerNotReported(version: String? = nil) {
         switch self {
-        case .none, .installerNotReported:
+        case .none:
+            if let version { self = .installerNotReported(version) }
+        case .installerNotReported:
             break
         case .ready(let version), .installRequested(let version),
             .skipping(let version), .skipUnconfirmed(let version):
@@ -44,13 +46,36 @@ enum StagedAppUpdate: Equatable {
     mutating func requestSkip(version: String, prepared: Bool) {
         if prepared { self = .skipping(version) }
     }
+}
 
+/// Approval belongs to one Sparkle relaunch attempt and is consumed by AppKit.
+enum UpdateRelaunchAuthorization: Equatable {
+    case idle
+    case approved
+    case armed
+
+    mutating func approve(_ allowed: Bool) -> Bool {
+        self = allowed ? .approved : .idle
+        return allowed
+    }
+
+    mutating func arm() {
+        if self == .approved { self = .armed }
+    }
+
+    mutating func consume() -> Bool {
+        guard self == .armed else { return false }
+        self = .idle
+        return true
+    }
 }
 
 /// The release bundle opts into Sparkle through signed Info.plist settings.
 /// Unbundled runs, development builds and tester drops have no feed or key.
 @MainActor
 final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+    private let authorizeRelaunch: @MainActor () -> Bool
+    private var relaunchAuthorization: UpdateRelaunchAuthorization = .idle
     private lazy var controller = SPUStandardUpdaterController(
         startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
     @Published private(set) var canCheckForUpdates = false
@@ -59,12 +84,13 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     @Published private(set) var availableVersion: String?
     @Published private(set) var stagedUpdate: StagedAppUpdate = .none
 
-    static func configured() -> AppUpdater? {
+    static func configured(authorizeRelaunch: @escaping @MainActor () -> Bool) -> AppUpdater? {
         guard isConfigured(Bundle.main.infoDictionary ?? [:]) else { return nil }
-        return AppUpdater()
+        return AppUpdater(authorizeRelaunch: authorizeRelaunch)
     }
 
-    private override init() {
+    private init(authorizeRelaunch: @escaping @MainActor () -> Bool) {
+        self.authorizeRelaunch = authorizeRelaunch
         super.init()
         controller.startUpdater()
         let updater = controller.updater
@@ -106,6 +132,10 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         controller.updater.automaticallyDownloadsUpdates = enabled
     }
 
+    func consumeRelaunchAuthorization() -> Bool {
+        relaunchAuthorization.consume()
+    }
+
     func updater(
         _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
         immediateInstallationBlock: @escaping () -> Void
@@ -136,19 +166,32 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        relaunchAuthorization = .idle
         availableVersion = nil
+        stagedUpdate.observeInstallerNotReported()
     }
 
     func updater(
         _ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem,
         state: SPUUserUpdateState
     ) {
-        if choice == .install {
-            stagedUpdate.requestInstall(version: item.displayVersionString, prepared: state.stage == .installing)
-        } else if choice == .skip {
+        if choice == .skip {
             availableVersion = nil
             stagedUpdate.requestSkip(version: item.displayVersionString, prepared: state.stage == .installing)
         }
+    }
+
+    func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        // Sparkle 2.11.0 consults this before sending its stage-two relaunch
+        // request. Returning false aborts the session without arming relaunch.
+        let allowed = authorizeRelaunch()
+        let approved = relaunchAuthorization.approve(allowed)
+        if !approved { stagedUpdate.observeInstallerNotReported(version: availableVersion) }
+        return approved
+    }
+
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        relaunchAuthorization.arm()
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
@@ -156,6 +199,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        relaunchAuthorization = .idle
         // The session can finish before the installer receives cancellation.
         stagedUpdate.finishSkip()
     }
@@ -163,6 +207,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 #else
 @MainActor
 final class AppUpdater {
-    static func configured() -> AppUpdater? { nil }
+    static func configured(authorizeRelaunch: @escaping @MainActor () -> Bool) -> AppUpdater? { nil }
+    func consumeRelaunchAuthorization() -> Bool { false }
 }
 #endif

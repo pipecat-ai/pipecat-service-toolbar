@@ -37,7 +37,8 @@ let package = Package(
             dependencies: ["PipecatToolbarCore", "PipecatServiceToolbar"],
             path: "Tests/PipecatServiceToolbarTests",
             // Read by path: real server frames, verified by python_tests/test_macos_catalog_drift.py.
-            exclude: ["Fixtures"]
+            exclude: ["Fixtures"],
+            swiftSettings: testerBuild ? [.define("TOOLBAR_TESTER_BUILD")] : []
         ),
     ]
 )

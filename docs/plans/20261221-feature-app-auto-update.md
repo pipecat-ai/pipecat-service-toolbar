@@ -21,10 +21,11 @@ Allow an installed, Developer ID signed Toolbar to discover, authenticate, downl
 ## Requirements
 
 - Pin Sparkle 2.11.0 (current production release at planning time), bundle and sign it for the existing CLI build. Retain the existing bundle ID, Developer ID, build numbering and server pin rules.
-- Support automatic update checks by default, a manual Check for Updates action, an Update Available menu label, Sparkle's release-note/installation UI and user-controlled automatic checks and future downloads. Automatically prepared updates install on a normal quit unless explicitly skipped in Sparkle's update dialog. Surface pending installation independently of the future-download setting. Never initiate a silent restart of running speech services.
-- All update-triggered termination must use the same shutdown handshake and connected-client prompt as Quit. No model deletion, environment reset, pin movement or version bump in this feature PR.
+- Support automatic update checks by default, a manual Check for Updates action, an Update Available menu label, Sparkle's release-note/installation UI and user-controlled automatic checks and future downloads. Automatically prepared updates can install on a normal quit. Sparkle's Skip This Version requests cancellation, whose completion is unconfirmed. Surface pending installation independently of future downloads and retain uncertainty when an installer probe or check fails.
+- All update-triggered termination must use the existing shutdown handshake. Before Sparkle arms a relaunch, ask for confirmation including the existing connected-client assessment. Declining that prompt must leave the relaunch unarmed. Approval is scoped to the ensuing update-triggered termination. No model deletion, environment reset, pin movement or version bump in this feature PR.
 - Only configured Developer ID release bundles enable the updater. Development, self-signed tester and unbundled test/icon processes must not check the production feed.
 - Use the stable HTTPS appcast URL on the repository's GitHub Pages site, a pinned public Ed25519 key, signed appcast and signed archive, with package-based updates and signed-feed failure expiration disabled. Publish only final notarized stable immutable release DMGs after verifying the published byte checksum. Keep signing private material in the maintainer's Keychain and team backup; commit only public data. The first updater-enabled version is installed manually.
+- Builds, publisher and Pages require the original first-parent public-key revision and full Git history. Key rotation requires an explicit migration plan before changing that trust root.
 
 ## Implementation Checklist
 

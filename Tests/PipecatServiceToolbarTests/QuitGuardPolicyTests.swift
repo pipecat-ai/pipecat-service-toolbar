@@ -23,6 +23,32 @@ import Testing
         return nil
     }
 
+    @Test func updateRelaunchApprovalPreservesQuitGuardPrecedence() {
+        for authorized in [false, true] {
+            for systemQuit in [false, true] {
+                for draining in [false, true] {
+                    for showingPrompt in [false, true] {
+                        var probes = 0
+                        let decision = QuitGuardPolicy.decide(
+                            counts: { probes += 1; return [.tone: .known(1)] },
+                            systemQuit: systemQuit, drainInProgress: draining,
+                            promptShowing: showingPrompt, relaunchAuthorized: authorized)
+                        if draining {
+                            #expect(decision == .proceedNow)
+                        } else if showingPrompt {
+                            #expect(decision == .cancel)
+                        } else if systemQuit || authorized {
+                            #expect(decision == .proceedAfterShutdown)
+                        } else {
+                            #expect(Self.isConfirm(decision))
+                        }
+                        #expect(probes == (draining || showingPrompt || systemQuit || authorized ? 0 : 1))
+                    }
+                }
+            }
+        }
+    }
+
     /// The prompt's per-service lines.
     static func message(_ d: QuitGuardDecision) -> String? { prompt(d)?.body }
 

@@ -99,7 +99,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         model.bootstrap()
-        model.updater = AppUpdater.configured()
+        model.updater = AppUpdater.configured { [weak self] in
+            self?.confirmUpdateRelaunch() ?? false
+        }
     }
 
     /// Set while the quit confirmation is on screen; a terminate arriving then is refused.
@@ -129,7 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // blocking lsof) only when none of those has decided.
         let decision = QuitGuardPolicy.decide(
             counts: { clientCounts() }, systemQuit: systemQuit, drainInProgress: terminateReplyPending,
-            promptShowing: promptShowing)
+            promptShowing: promptShowing,
+            relaunchAuthorized: model.updater?.consumeRelaunchAuthorization() ?? false)
         Log.app.info(
             "terminate: \(String(describing: decision), privacy: .public) (reason \(reasonText, privacy: .public), system \(systemQuit, privacy: .public))"
         )
@@ -139,18 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .cancel:
             return .terminateCancel
         case .confirm(let prompt):
-            NSApp.activate()
-            let alert = NSAlert()
-            alert.messageText = prompt.title
-            alert.informativeText = prompt.informativeText
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Quit anyway")
-            alert.buttons[0].keyEquivalent = "\r"
-            alert.buttons[1].keyEquivalent = ""
-            promptShowing = true
-            let response = alert.runModal()
-            promptShowing = false
-            guard response == .alertSecondButtonReturn else {
+            guard confirmQuit(title: prompt.title, information: prompt.informativeText, action: "Quit anyway") else {
                 Log.app.info("terminate: cancelled at the prompt")
                 return .terminateCancel
             }
@@ -158,6 +150,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .proceedAfterShutdown:
             return beginDrain()
         }
+    }
+
+    private func confirmUpdateRelaunch() -> Bool {
+        guard !terminateReplyPending, !promptShowing, !powerOffSeen else { return false }
+        let decision = QuitGuardPolicy.decide(
+            counts: { clientCounts() }, systemQuit: false, drainInProgress: false, promptShowing: false)
+        let approved: Bool
+        switch decision {
+        case .confirm(let prompt):
+            approved = confirmQuit(title: prompt.title, information: prompt.informativeText, action: "Install and Relaunch")
+        case .proceedAfterShutdown:
+            approved = confirmQuit(
+                title: "Install update and relaunch?",
+                information: "The toolbar will stop its running services and restart. Clients connecting before the restart may be disconnected.",
+                action: "Install and Relaunch")
+        default:
+            return false
+        }
+        return approved && !terminateReplyPending && !powerOffSeen
+    }
+
+    private func confirmQuit(title: String, information: String, action: String) -> Bool {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = information
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: action)
+        alert.buttons[0].keyEquivalent = "\r"
+        alert.buttons[1].keyEquivalent = ""
+        promptShowing = true
+        defer { promptShowing = false }
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     /// Connected clients per owned service, one bounded lsof for every owned port; a port the

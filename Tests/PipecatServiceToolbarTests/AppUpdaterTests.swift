@@ -1,7 +1,9 @@
 import Foundation
 import Testing
 @testable import PipecatServiceToolbar
+import PipecatToolbarCore
 
+#if !TOOLBAR_TESTER_BUILD
 @MainActor
 struct AppUpdaterTests {
     private var releaseSettings: [String: Any] {
@@ -92,8 +94,66 @@ struct AppUpdaterTests {
             "updater:userDidMakeChoice:forUpdate:state:",
             "updater:didFinishUpdateCycleForUpdateCheck:error:",
             "updater:willInstallUpdate:",
+            "updaterShouldRelaunchApplication:",
+            "updaterWillRelaunchApplication:",
         ] {
             #expect(AppUpdater.instancesRespond(to: NSSelectorFromString(selector)), "Missing \(selector)")
         }
     }
+
+    @Test func relaunchAuthorizationRequiresApprovalAndArmsOnce() {
+        for allowed in [false, true] {
+            var authorization = UpdateRelaunchAuthorization.idle
+            let approved = authorization.approve(allowed)
+            #expect(approved == allowed)
+            let beforeArm = authorization.consume()
+            #expect(!beforeArm)
+            authorization.arm()
+            let consumed = authorization.consume()
+            #expect(consumed == allowed)
+            let repeated = authorization.consume()
+            #expect(!repeated)
+        }
+        for state in [UpdateRelaunchAuthorization.idle, .approved, .armed] {
+            var authorization = state
+            let approved = authorization.approve(false)
+            #expect(!approved)
+            authorization.arm()
+            let consumed = authorization.consume()
+            #expect(!consumed)
+        }
+    }
+
+    @Test func failedChecksAndCanceledPreflightPreserveInstallerUncertainty() {
+        var staged = StagedAppUpdate.ready("0.8.0")
+        staged.observeInstallerNotReported()
+        #expect(staged == .installerNotReported("0.8.0"))
+        staged = .none
+        staged.observeInstallerNotReported(version: "0.9.0")
+        #expect(staged == .installerNotReported("0.9.0"))
+        staged.observeInstallerNotReported(version: "1.0.0")
+        #expect(staged == .installerNotReported("0.9.0"))
+    }
+
+    @Test func ordinaryQuitAfterCancelStillRequiresClientConfirmation() {
+        var authorization = UpdateRelaunchAuthorization.idle
+        let approved = authorization.approve(false)
+        #expect(!approved)
+        let decision = QuitGuardPolicy.decide(
+            counts: { [.tone: .known(1)] }, systemQuit: false, drainInProgress: false,
+            promptShowing: false, relaunchAuthorized: authorization.consume())
+        if case .confirm = decision {
+            // The ordinary quit still protects connected clients.
+        } else {
+            Issue.record("Expected connected-client confirmation after canceling relaunch")
+        }
+    }
 }
+#else
+@MainActor
+struct AppUpdaterTests {
+    @Test func testerDoesNotConfigureUpdater() {
+        #expect(AppUpdater.configured { true } == nil)
+    }
+}
+#endif

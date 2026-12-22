@@ -44,20 +44,21 @@ public enum QuitGuardPolicy {
         ports.mapValues { byPort[$0] ?? .unknown }
     }
 
-    /// Arms, first match wins: drain in progress, prompt showing, system quit, any client or
+    /// Arms, first match wins: drain in progress, prompt showing, system quit or authorized update, any client or
     /// unknown count, otherwise no clients. `counts` is keyed by service, owned servers only. It
     /// is a closure the policy calls at most once, and only when no earlier arm has decided, so the
-    /// caller's (blocking) lsof probe never runs for a drain, a showing prompt or a system quit:
+    /// caller's (blocking) lsof probe never runs for a drain, a showing prompt or an already authorized quit:
     /// this function is the single owner of the arm order.
     public static func decide(
         counts: () -> [Service: ClientCount],
         systemQuit: Bool,
         drainInProgress: Bool,
-        promptShowing: Bool
+        promptShowing: Bool,
+        relaunchAuthorized: Bool = false
     ) -> QuitGuardDecision {
         if drainInProgress { return .proceedNow }
         if promptShowing { return .cancel }
-        if systemQuit { return .proceedAfterShutdown }
+        if systemQuit || relaunchAuthorized { return .proceedAfterShutdown }
         let busy = counts().filter { $0.value != .known(0) }
         if busy.isEmpty { return .proceedAfterShutdown }
         return .confirm(prompt(busy))
