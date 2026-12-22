@@ -485,7 +485,7 @@ def test_dmg_signature_requires_team_and_developer_id(monkeypatch, tmp_path):
     with pytest.raises(subprocess.CalledProcessError):
         updater.verify_dmg_signature(tmp_path / NAME, "ABCDE12345")
     requirement = calls[-1][calls[-1].index("-R") + 1]
-    assert "anchor apple generic" in requirement
+    assert requirement.startswith("=anchor apple generic")
     assert 'certificate leaf[subject.OU] = "ABCDE12345"' in requirement
     assert "certificate leaf[field.1.2.840.113635.100.6.1.13] exists" in requirement
 
