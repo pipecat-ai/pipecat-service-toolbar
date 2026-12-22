@@ -23,12 +23,14 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 MACOS_DIR="$(dirname "$SCRIPTS")"
 CONFIG="${CONFIG:-release}"
 SIGN_MODE="${SIGN_MODE:-dev}"
+export TOOLBAR_TESTER_BUILD="${TOOLBAR_TESTER_BUILD:-0}"
 APP="$MACOS_DIR/build/Pipecat Service Toolbar.app"
 EXE=PipecatServiceToolbar
 WORK="$MACOS_DIR/.build/app-staging"
 
 step() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }
+[[ "$TOOLBAR_TESTER_BUILD" == 0 || "$TOOLBAR_TESTER_BUILD" == 1 ]] || die "TOOLBAR_TESTER_BUILD must be 0 or 1"
 
 # Everything a release build can be refused for is checked here, before the build, so a
 # missing setup fails in seconds rather than after compiling.
@@ -38,6 +40,7 @@ case "$SIGN_MODE" in
         TIMESTAMP="--timestamp=none"
         ;;
     release)
+        [[ "$TOOLBAR_TESTER_BUILD" == 0 ]] || die "Release builds require Sparkle"
         step "Checking release signing setup"
         # shellcheck source=lib/release_env.sh
         source "$SCRIPTS/lib/release_env.sh"
@@ -71,8 +74,12 @@ UV_BIN="$("$SCRIPTS/fetch_uv.sh")"
 echo "    $("$UV_BIN" --version)"
 
 step "Compiling the app ($CONFIG)"
-swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$EXE"
-BIN_DIR="$(swift build --package-path "$MACOS_DIR" -c "$CONFIG" --show-bin-path)"
+SWIFT_BUILD_ARGS=(--package-path "$MACOS_DIR")
+if [[ "$TOOLBAR_TESTER_BUILD" == 1 ]]; then
+    SWIFT_BUILD_ARGS+=(--scratch-path "$MACOS_DIR/.build/tester")
+fi
+swift build "${SWIFT_BUILD_ARGS[@]}" -c "$CONFIG" --product "$EXE"
+BIN_DIR="$(swift build "${SWIFT_BUILD_ARGS[@]}" -c "$CONFIG" --show-bin-path)"
 
 step "Rendering the icon"
 ICONSET="$WORK/AppIcon.iconset"
@@ -83,14 +90,16 @@ step "Assembling $(basename "$APP")"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources/bin" "$APP/Contents/Resources/wheels"
 cp "$BIN_DIR/$EXE" "$APP/Contents/MacOS/$EXE"
-FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
-ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
-# The SwiftPM executable can find Sparkle alongside itself during swift run/test.
-# The installed app instead has the framework in its standard bundle location.
-install_name_tool -add_rpath @loader_path/../Frameworks "$APP/Contents/MacOS/$EXE"
-# This app is unsandboxed, so it needs neither of the optional XPC services.
-rm -rf "$FRAMEWORK/Versions/Current/XPCServices" "$FRAMEWORK/XPCServices"
-cp "$MACOS_DIR/.build/artifacts/sparkle/Sparkle/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+if [[ "$TOOLBAR_TESTER_BUILD" == 0 ]]; then
+    FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+    ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
+    # The SwiftPM executable can find Sparkle alongside itself during swift run/test.
+    # The installed app instead has the framework in its standard bundle location.
+    install_name_tool -add_rpath @loader_path/../Frameworks "$APP/Contents/MacOS/$EXE"
+    # This app is unsandboxed, so it needs neither of the optional XPC services.
+    rm -rf "$FRAMEWORK/Versions/Current/XPCServices" "$FRAMEWORK/XPCServices"
+    cp "$MACOS_DIR/.build/artifacts/sparkle/Sparkle/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+fi
 cp "$SCRIPTS/Info.plist" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
@@ -123,11 +132,13 @@ step "Signing (identity: $SIGN_IDENTITY, $SIGN_MODE)"
 # Inside-out: the nested uv binary first, then the bundle seal. A release signature asks
 # Apple's timestamp server, so it needs the network.
 codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$APP/Contents/Resources/bin/uv"
-for nested in "$FRAMEWORK/Versions/Current/Autoupdate" "$FRAMEWORK/Versions/Current/Updater.app" "$FRAMEWORK"; do
-    codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$nested"
-done
+if [[ "$TOOLBAR_TESTER_BUILD" == 0 ]]; then
+    for nested in "$FRAMEWORK/Versions/Current/Autoupdate" "$FRAMEWORK/Versions/Current/Updater.app" "$FRAMEWORK"; do
+        codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$nested"
+    done
+fi
 ENTITLEMENTS="$SCRIPTS/PipecatServiceToolbar.entitlements"
-if [[ "$SIGN_MODE" == dev ]] && codesign -dvv "$FRAMEWORK" 2>&1 | grep -qx 'TeamIdentifier=not set'; then
+if [[ "$TOOLBAR_TESTER_BUILD" == 0 && "$SIGN_MODE" == dev ]] && codesign -dvv "$FRAMEWORK" 2>&1 | grep -qx 'TeamIdentifier=not set'; then
     # Ad-hoc and self-signed development builds have no Developer ID TeamIdentifier.
     ENTITLEMENTS="$WORK/dev.entitlements"
     cp "$SCRIPTS/PipecatServiceToolbar.entitlements" "$ENTITLEMENTS"

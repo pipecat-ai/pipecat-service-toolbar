@@ -45,8 +45,11 @@ Downloaded updates are prepared in the background and installed when you quit no
 The gear menu shows when an update is ready to install on quit. Turning off automatic downloads
 affects future downloads; an update already being prepared or ready to install can still install on quit.
 To cancel a prepared update, choose **Review or Skip Update…**, then **Skip This Version** in Sparkle's
-update dialog. Wait for the cancellation to finish before quitting. If you choose to relaunch with
-clients connected, the toolbar asks before stopping the services. The usual restore setting applies on
+update dialog. Sparkle does not confirm that the external installer canceled, so the gear menu warns
+that cancellation is unconfirmed and the update may still install on quit. If you choose to relaunch with
+clients connected, the toolbar asks before stopping the services. If you decline, use **Retry Install
+and Relaunch…** to resume the installation; Sparkle no longer offers Skip This Version in that session.
+The usual restore setting applies on
 the next launch.
 
 For an older app without the updater, quit the running app first, then repeat the install steps and

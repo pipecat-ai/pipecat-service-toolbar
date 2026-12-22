@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import CoreFoundation
+#if !TOOLBAR_TESTER_BUILD
 import Sparkle
 
 /// Sparkle's download preference schedules future work. A prepared installer has
@@ -9,10 +10,26 @@ enum StagedAppUpdate: Equatable {
     case none
     case ready(String)
     case skipping(String)
+    case skipUnconfirmed(String)
+    case installRequested(String)
 
-    mutating func finishSkip(succeeded: Bool) {
+    mutating func requestInstall(version: String, prepared: Bool) {
+        if prepared { self = .installRequested(version) }
+    }
+
+    mutating func finishSkip() {
         guard case .skipping(let version) = self else { return }
-        self = succeeded ? .none : .ready(version)
+        self = .skipUnconfirmed(version)
+    }
+
+    mutating func observeUpdate(version: String, prepared: Bool) {
+        if prepared {
+            self = .ready(version)
+        } else if case .skipUnconfirmed = self {
+            return
+        } else {
+            self = .none
+        }
     }
 }
 
@@ -81,7 +98,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     ) -> Bool {
         stagedUpdate = .ready(item.displayVersionString)
         // Leave the updater free to resume the prepared installation in its
-        // standard UI, where Skip This Version cancels the installer.
+        // standard UI, where Skip This Version requests installer cancellation.
         return false
     }
 
@@ -91,7 +108,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         // A resumed Sparkle session is authoritative about whether the installer
         // is still staged. The standard user driver invokes this on the main thread.
         MainActor.assumeIsolated {
-            stagedUpdate = state.stage == .installing ? .ready(update.displayVersionString) : .none
+            stagedUpdate.observeUpdate(version: update.displayVersionString, prepared: state.stage == .installing)
         }
     }
 
@@ -101,6 +118,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
         availableVersion = nil
+        if case .skipUnconfirmed = stagedUpdate { return }
         stagedUpdate = .none
     }
 
@@ -112,7 +130,9 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         _ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem,
         state: SPUUserUpdateState
     ) {
-        if choice == .skip {
+        if choice == .install {
+            stagedUpdate.requestInstall(version: item.displayVersionString, prepared: state.stage == .installing)
+        } else if choice == .skip {
             availableVersion = nil
             if state.stage == .installing {
                 stagedUpdate = .skipping(item.displayVersionString)
@@ -120,7 +140,18 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         }
     }
 
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        stagedUpdate.requestInstall(version: item.displayVersionString, prepared: true)
+    }
+
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        stagedUpdate.finishSkip(succeeded: error == nil)
+        // The session can finish before the installer receives cancellation.
+        stagedUpdate.finishSkip()
     }
 }
+#else
+@MainActor
+final class AppUpdater {
+    static func configured() -> AppUpdater? { nil }
+}
+#endif

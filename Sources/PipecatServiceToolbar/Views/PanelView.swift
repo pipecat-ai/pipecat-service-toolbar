@@ -739,10 +739,12 @@ struct FooterBar: View {
                     "Restore running services on launch",
                     isOn: Binding(get: { app.restoreOnLaunch }, set: { app.restoreOnLaunch = $0 }))
                 Divider()
+#if !TOOLBAR_TESTER_BUILD
                 if let updater = app.updater {
                     UpdateMenuItems(updater: updater)
                     Divider()
                 }
+#endif
                 Text(AppVersion.current)
                 Button(quitTitle) { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
@@ -769,6 +771,7 @@ struct FooterBar: View {
     private var quitTitle: String { app.quitTitle }
 }
 
+#if !TOOLBAR_TESTER_BUILD
 private struct UpdateMenuItems: View {
     @ObservedObject var updater: AppUpdater
 
@@ -782,6 +785,14 @@ private struct UpdateMenuItems: View {
         case .ready(let version):
             Text("Update \(version) will install on quit")
             Button("Review or Skip Update…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+        case .installRequested(let version):
+            Text("Update \(version) may install on quit")
+            Button("Retry Install and Relaunch…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+        case .skipUnconfirmed(let version):
+            Text("Cancellation of update \(version) unconfirmed; may install on quit")
+            Button("Check for Updates…") { updater.checkForUpdates() }
                 .disabled(!updater.canCheckForUpdates)
         case .skipping(let version):
             Text("Canceling update \(version)…")
@@ -797,6 +808,8 @@ private struct UpdateMenuItems: View {
             .disabled(!updater.automaticChecks)
     }
 }
+
+#endif
 
 struct IssuedModelToken {
     let id: UUID

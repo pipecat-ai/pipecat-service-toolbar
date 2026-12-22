@@ -3212,3 +3212,7 @@ def test_guide_is_linked_from_docs_readme_but_not_the_root_readme():
     assert "tester-install" not in ROOT_README.read_text()
     for link in re.findall(r"\]\((?!https?:)([^)#]+)", GUIDE.read_text()):
         assert (GUIDE.parent / link).exists(), link
+
+
+def test_testers_use_link_free_build():
+    assert "TOOLBAR_TESTER_BUILD=1" in PACKAGER.read_text()

@@ -2,7 +2,10 @@
 // Pipecat Service Toolbar: a native macOS menu bar app that installs local
 // Pipecat speech services (TTS and STT) and serves them on loopback ports.
 // Build the .app with `just app-build`; run unbundled with `just app-run`.
+import Foundation
 import PackageDescription
+
+let testerBuild = ProcessInfo.processInfo.environment["TOOLBAR_TESTER_BUILD"] == "1"
 
 let package = Package(
     name: "PipecatServiceToolbar",
@@ -18,9 +21,9 @@ let package = Package(
         ),
         .executableTarget(
             name: "PipecatServiceToolbar",
-            dependencies: ["PipecatToolbarCore", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["PipecatToolbarCore"] + (testerBuild ? [] : [.product(name: "Sparkle", package: "Sparkle")]),
             path: "Sources/PipecatServiceToolbar",
-            swiftSettings: [.swiftLanguageMode(.v6)],
+            swiftSettings: [.swiftLanguageMode(.v6)] + (testerBuild ? [.define("TOOLBAR_TESTER_BUILD")] : []),
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),

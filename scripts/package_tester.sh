@@ -90,7 +90,7 @@ else
     export SIGN_IDENTITY
     [ "$SIGN_IDENTITY" != "-" ] || die "ad-hoc signing is not a tester build; unset SIGN_IDENTITY"
     # CONFIG pinned: build_app.sh reads it from the environment, and a debug build is no drop.
-    CONFIG=release "$SCRIPTS/build_app.sh"
+    TOOLBAR_TESTER_BUILD=1 SIGN_MODE=dev CONFIG=release "$SCRIPTS/build_app.sh"
     BUNDLE="$ROOT/build/$NAME"
 fi
 [ "$(basename "$BUNDLE")" = "$NAME" ] || die "bundle must be named '$NAME'"

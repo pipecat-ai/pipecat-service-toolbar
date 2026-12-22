@@ -53,20 +53,26 @@ struct AppUpdaterTests {
         #expect(!AppUpdater.isConfigured(insecure))
     }
 
-    @Test func stagedUpdatePersistsUntilSkipFinishes() {
-        var staged = StagedAppUpdate.ready("0.8.0")
-        staged.finishSkip(succeeded: true)
-        #expect(staged == .ready("0.8.0"))
-        staged.finishSkip(succeeded: false)
-        #expect(staged == .ready("0.8.0"))
+    @Test func stagedUpdateTransitions() {
+        let version = "0.8.0"
+        let states: [StagedAppUpdate] = [.none, .ready(version), .skipping(version), .skipUnconfirmed(version), .installRequested(version)]
+        for state in states {
+            var staged = state
+            staged.finishSkip()
+            #expect(staged == (state == .skipping(version) ? .skipUnconfirmed(version) : state))
 
-        staged = .skipping("0.8.0")
-        staged.finishSkip(succeeded: false)
-        #expect(staged == .ready("0.8.0"))
+            for prepared in [false, true] {
+                staged = state
+                staged.requestInstall(version: version, prepared: prepared)
+                #expect(staged == (prepared ? .installRequested(version) : state))
 
-        staged = .skipping("0.8.0")
-        staged.finishSkip(succeeded: true)
-        #expect(staged == .none)
+                staged = state
+                staged.observeUpdate(version: version, prepared: prepared)
+                let expected: StagedAppUpdate = prepared ? .ready(version) :
+                    (state == .skipUnconfirmed(version) ? state : .none)
+                #expect(staged == expected)
+            }
+        }
     }
 
     @Test func exposesStagedUpdateCallbacksToSparkle() {
@@ -77,6 +83,7 @@ struct AppUpdaterTests {
             "standardUserDriverWillHandleShowingUpdate:forUpdate:state:",
             "updater:userDidMakeChoice:forUpdate:state:",
             "updater:didFinishUpdateCycleForUpdateCheck:error:",
+            "updater:willInstallUpdate:",
         ] {
             #expect(AppUpdater.instancesRespond(to: NSSelectorFromString(selector)), "Missing \(selector)")
         }
