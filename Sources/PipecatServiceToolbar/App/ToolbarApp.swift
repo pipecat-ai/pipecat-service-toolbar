@@ -53,11 +53,7 @@ struct MenuBarIcon: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
-    /// AppKit's terminate handshake, not quit state: a `.terminateLater` is out
-    /// and its reply is owed. `model.phase == .shuttingDown` can't stand in:
-    /// power-off moves the phase without a terminate, and that terminate must
-    /// still wait for the shutdown (AppLifecycle owns quit; this owns the reply).
-    private var terminateReplyPending = false
+    private var quitInteraction = QuitInteractionState()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // No Dock icon. The bundle sets LSUIElement; this covers `swift run`.
@@ -87,8 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // already queued can't move the wanted set). The shutdown task runs on its own; a
             // later terminate waits for it.
             MainActor.assumeIsolated {
-                self?.powerOffSeen = true
+                self?.quitInteraction.powerOffSeen = true
                 model.beginShutdown()
+                self?.dismissUpdatePrompt()
             }
         }
         if let path = ModelAPISocket.launchPath() {
@@ -104,10 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Set while the quit confirmation is on screen; a terminate arriving then is refused.
-    private var promptShowing = false
-    /// Set by `willPowerOffNotification`, which may arrive before or after the terminate.
-    private var powerOffSeen = false
+    private var updateRelaunchAlert: NSAlert?
 
     /// The four-character quit reason of the Apple Event being handled, nil without one
     /// (a menu Quit has no event: user-initiated).
@@ -124,13 +118,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let reason = Self.currentQuitReason()
         let reasonText = QuitReason.text(reason)
-        let systemQuit = QuitReason.isSystemQuit(code: reason, powerOffSeen: powerOffSeen)
+        let systemQuit = QuitReason.isSystemQuit(code: reason, powerOffSeen: quitInteraction.powerOffSeen)
         let sparkleQuit = model.updater?.isSparkleQuit(NSAppleEventManager.shared().currentAppleEvent) ?? false
         let relaunchAuthorized = model.updater?.consumeRelaunchAuthorization(
-            authenticated: sparkleQuit, drainInProgress: terminateReplyPending, promptShowing: promptShowing) ?? false
+            authenticated: sparkleQuit && !systemQuit, drainInProgress: quitInteraction.terminateReplyPending, promptShowing: quitInteraction.promptKind != .none) ?? false
         let decision = QuitGuardPolicy.decide(
-            counts: { clientCounts() }, systemQuit: systemQuit, drainInProgress: terminateReplyPending,
-            promptShowing: promptShowing, relaunchAuthorized: relaunchAuthorized, sparkleQuit: sparkleQuit)
+            counts: { clientCounts() }, systemQuit: systemQuit, drainInProgress: quitInteraction.terminateReplyPending,
+            promptKind: quitInteraction.promptKind, relaunchAuthorized: relaunchAuthorized, sparkleQuit: sparkleQuit)
         Log.app.info(
             "terminate: \(String(describing: decision), privacy: .public) (reason \(reasonText, privacy: .public), system \(systemQuit, privacy: .public))"
         )
@@ -140,37 +134,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .cancel:
             return .terminateCancel
         case .confirm(let prompt):
-            guard confirmQuit(title: prompt.title, information: prompt.informativeText, action: "Quit anyway") else {
+            guard confirmQuit(title: prompt.title, information: prompt.informativeText, action: "Quit anyway", kind: .ordinaryQuit) else {
                 Log.app.info("terminate: cancelled at the prompt")
                 return .terminateCancel
             }
             return beginDrain()
         case .proceedAfterShutdown:
             return beginDrain()
+        case .dismissUpdatePromptAndProceedAfterShutdown:
+            let reply = beginDrain()
+            dismissUpdatePrompt()
+            return reply
         }
     }
 
     private func confirmUpdateRelaunch() -> Bool {
-        guard !terminateReplyPending, !promptShowing, !powerOffSeen else { return false }
+        guard quitInteraction.canBeginUpdatePreflight else { return false }
         let decision = QuitGuardPolicy.decide(
-            counts: { clientCounts() }, systemQuit: false, drainInProgress: false, promptShowing: false)
+            counts: { clientCounts() }, systemQuit: false, drainInProgress: false, promptKind: .none)
         let approved: Bool
         switch decision {
         case .confirm(let prompt):
-            approved = confirmQuit(title: prompt.title, information: prompt.informativeText, action: "Install and Relaunch")
+            approved = confirmQuit(title: prompt.title, information: prompt.informativeText, action: "Install and Relaunch", kind: .updateRelaunch)
         case .proceedAfterShutdown:
             approved = confirmQuit(
                 title: "Install update and relaunch?",
                 information: "The toolbar will stop its running services and restart. Clients connecting before the restart may be disconnected.",
-                action: "Install and Relaunch")
+                action: "Install and Relaunch", kind: .updateRelaunch)
         default:
             return false
         }
-        return approved && !terminateReplyPending && !powerOffSeen
+        return approved && quitInteraction.canBeginUpdatePreflight
     }
 
-    private func confirmQuit(title: String, information: String, action: String) -> Bool {
-        NSApp.activate()
+    private func dismissUpdatePrompt() {
+        if quitInteraction.shouldDismissUpdatePrompt, let alert = updateRelaunchAlert, NSApp.modalWindow === alert.window {
+            NSApp.abortModal()
+        }
+    }
+
+    private func confirmQuit(title: String, information: String, action: String, kind: QuitPromptKind) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = information
@@ -178,8 +181,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: action)
         alert.buttons[0].keyEquivalent = "\r"
         alert.buttons[1].keyEquivalent = ""
-        promptShowing = true
-        defer { promptShowing = false }
+        quitInteraction.promptKind = kind
+        if kind == .updateRelaunch { updateRelaunchAlert = alert }
+        defer {
+            updateRelaunchAlert = nil
+            quitInteraction.promptKind = .none
+        }
+        NSApp.activate()
+        if quitInteraction.shouldDismissUpdatePrompt { return false }
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -195,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// queued main-actor job runs), then reply once the shared shutdown ends. Only the accepted
     /// arms call it; a Cancel never begins the quit.
     private func beginDrain() -> NSApplication.TerminateReply {
-        terminateReplyPending = true
+        quitInteraction.terminateReplyPending = true
         model.beginShutdown()
         Task {
             await model.shutdownAll()

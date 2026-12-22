@@ -6,6 +6,7 @@ public enum QuitGuardDecision: Equatable, Sendable {
     case proceedNow
     /// `.terminateLater` and `shutdownAll()`: nothing to protect, or the system is quitting us.
     case proceedAfterShutdown
+    case dismissUpdatePromptAndProceedAfterShutdown
     /// Ask first (Quit anyway / Cancel) with this prompt.
     case confirm(QuitPrompt)
     /// `.terminateCancel`: a terminate arrived while the prompt is already showing.
@@ -22,6 +23,25 @@ public struct QuitPrompt: Equatable, Sendable {
 
     /// `body` and `footer`, a blank line apart: the alert's informative text.
     public var informativeText: String { body + "\n\n" + footer }
+}
+
+public enum QuitPromptKind: CaseIterable, Sendable {
+    case none
+    case ordinaryQuit
+    case updateRelaunch
+}
+
+public struct QuitInteractionState: Sendable {
+    public var promptKind: QuitPromptKind = .none
+    /// AppKit owes a reply to terminateLater. Power-off may start shutdown before this is set.
+    public var terminateReplyPending = false
+    public var powerOffSeen = false
+
+    public init() {}
+
+    public var updatePreflightInterrupted: Bool { terminateReplyPending || powerOffSeen }
+    public var canBeginUpdatePreflight: Bool { promptKind == .none && !updatePreflightInterrupted }
+    public var shouldDismissUpdatePrompt: Bool { promptKind == .updateRelaunch && updatePreflightInterrupted }
 }
 
 public enum QuitGuardPolicy {
@@ -45,7 +65,8 @@ public enum QuitGuardPolicy {
     }
 
     /// Arms, first match wins: drain in progress (ordinary repeats may force quit),
-    /// prompt showing, system quit or authorized update, unauthorized Sparkle quit, any client or
+    /// ordinary quit prompt, system quit during update preflight, update prompt,
+    /// Sparkle quit (authorized only outside system shutdown), system quit, any client or
     /// unknown count, otherwise no clients. `counts` is keyed by service, owned servers only. It
     /// is a closure the policy calls at most once, and only when no earlier arm has decided, so the
     /// caller's (blocking) lsof probe never runs for a drain, a showing prompt or an already authorized quit:
@@ -54,14 +75,19 @@ public enum QuitGuardPolicy {
         counts: () -> [Service: ClientCount],
         systemQuit: Bool,
         drainInProgress: Bool,
-        promptShowing: Bool,
+        promptKind: QuitPromptKind,
         relaunchAuthorized: Bool = false,
         sparkleQuit: Bool = false
     ) -> QuitGuardDecision {
         if drainInProgress { return sparkleQuit ? .cancel : .proceedNow }
-        if promptShowing { return .cancel }
-        if systemQuit || (sparkleQuit && relaunchAuthorized) { return .proceedAfterShutdown }
-        if sparkleQuit { return .cancel }
+        switch promptKind {
+        case .ordinaryQuit: return .cancel
+        case .updateRelaunch:
+            return systemQuit && !sparkleQuit ? .dismissUpdatePromptAndProceedAfterShutdown : .cancel
+        case .none: break
+        }
+        if sparkleQuit { return relaunchAuthorized && !systemQuit ? .proceedAfterShutdown : .cancel }
+        if systemQuit { return .proceedAfterShutdown }
         let busy = counts().filter { $0.value != .known(0) }
         if busy.isEmpty { return .proceedAfterShutdown }
         return .confirm(prompt(busy))

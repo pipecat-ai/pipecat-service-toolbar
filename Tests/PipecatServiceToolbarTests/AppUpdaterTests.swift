@@ -268,7 +268,7 @@ struct AppUpdaterTests {
         #expect(!approved)
         let decision = QuitGuardPolicy.decide(
             counts: { [.tone: .known(1)] }, systemQuit: false, drainInProgress: false,
-            promptShowing: false, relaunchAuthorized: authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false))
+            promptKind: .none, relaunchAuthorized: authorization.consume(authenticated: true, drainInProgress: false, promptShowing: false))
         if case .confirm = decision {
             // The ordinary quit still protects connected clients.
         } else {

@@ -10,7 +10,7 @@ import Testing
         promptShowing: Bool = false
     ) -> QuitGuardDecision {
         QuitGuardPolicy.decide(
-            counts: { counts }, systemQuit: systemQuit, drainInProgress: drainInProgress, promptShowing: promptShowing)
+            counts: { counts }, systemQuit: systemQuit, drainInProgress: drainInProgress, promptKind: promptShowing ? .ordinaryQuit : .none)
     }
 
     static func isConfirm(_ d: QuitGuardDecision) -> Bool {
@@ -28,29 +28,50 @@ import Testing
             for authorized in [false, true] {
                 for systemQuit in [false, true] {
                     for draining in [false, true] {
-                        for showingPrompt in [false, true] {
+                        for promptKind in QuitPromptKind.allCases {
                             for count in [ClientCount.known(0), .known(1), .unknown, .ownershipChanged] {
                                 var probes = 0
                                 let decision = QuitGuardPolicy.decide(
                                     counts: { probes += 1; return [.tone: count] },
                                     systemQuit: systemQuit, drainInProgress: draining,
-                                    promptShowing: showingPrompt, relaunchAuthorized: authorized, sparkleQuit: sparkleQuit)
+                                    promptKind: promptKind, relaunchAuthorized: authorized, sparkleQuit: sparkleQuit)
                                 if draining {
                                     #expect(decision == (sparkleQuit ? .cancel : .proceedNow))
-                                } else if showingPrompt {
+                                } else if promptKind == .ordinaryQuit {
                                     #expect(decision == .cancel)
-                                } else if systemQuit || (sparkleQuit && authorized) {
-                                    #expect(decision == .proceedAfterShutdown)
+                                } else if promptKind == .updateRelaunch {
+                                    #expect(decision == (systemQuit && !sparkleQuit ? .dismissUpdatePromptAndProceedAfterShutdown : .cancel))
                                 } else if sparkleQuit {
-                                    #expect(decision == .cancel)
+                                    #expect(decision == (authorized && !systemQuit ? .proceedAfterShutdown : .cancel))
+                                } else if systemQuit {
+                                    #expect(decision == .proceedAfterShutdown)
                                 } else if count == .known(0) {
                                     #expect(decision == .proceedAfterShutdown)
                                 } else {
                                     #expect(Self.isConfirm(decision))
                                 }
-                                #expect(probes == (draining || showingPrompt || systemQuit || sparkleQuit ? 0 : 1))
+                                #expect(probes == (draining || promptKind != .none || systemQuit || sparkleQuit ? 0 : 1))
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func promptLifecycleRejectsPreflightApprovalAfterShutdownStarts() {
+        for promptKind in QuitPromptKind.allCases {
+            for powerOff in [false, true] {
+                for pending in [false, true] {
+                    for approved in [false, true] {
+                        var state = QuitInteractionState()
+                        state.promptKind = promptKind
+                        state.powerOffSeen = powerOff
+                        state.terminateReplyPending = pending
+                        #expect(state.canBeginUpdatePreflight == (promptKind == .none && !powerOff && !pending))
+                        #expect(state.shouldDismissUpdatePrompt == (promptKind == .updateRelaunch && (powerOff || pending)))
+                        state.promptKind = .none
+                        #expect((approved && state.canBeginUpdatePreflight) == (approved && !powerOff && !pending))
                     }
                 }
             }
@@ -148,6 +169,12 @@ import Testing
         #expect(Self.decide([.tone: .known(2)], systemQuit: true, promptShowing: true) == .cancel)
     }
 
+    @Test func systemQuitDuringUpdateConfirmationDrains() {
+        #expect(QuitGuardPolicy.decide(
+            counts: { [.tone: .known(2)] }, systemQuit: true, drainInProgress: false,
+            promptKind: .updateRelaunch) == .dismissUpdatePromptAndProceedAfterShutdown)
+    }
+
     @Test func aDrainWinsOverAShowingPrompt() {
         #expect(Self.decide([.tone: .known(2)], drainInProgress: true, promptShowing: true) == .proceedNow)
     }
@@ -211,7 +238,7 @@ import Testing
             let probe = Probe()
             _ = QuitGuardPolicy.decide(
                 counts: { probe.calls += 1; return [.tone: .known(1)] }, systemQuit: system,
-                drainInProgress: drain, promptShowing: prompt)
+                drainInProgress: drain, promptKind: prompt ? .ordinaryQuit : .none)
             #expect(probe.calls == (probed ? 1 : 0), "system=\(system) drain=\(drain) prompt=\(prompt)")
         }
     }
