@@ -120,7 +120,8 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 - [x] Framework and client
 - [x] Publication tooling and deployment workflow
 - [x] Verification and documentation of implementation
-- [ ] Release acceptance on isolated installed bundles, before first updater-enabled release
+- [x] Manual signed two-build upgrade and running replacement on an isolated macOS login
+- [ ] Remaining release acceptance scenarios before first updater-enabled release
 
 ## Findings
 
@@ -136,8 +137,10 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 
 ## Final Results
 
-- Swift test suite: 612 tests passed across 62 suites, including the staged-update skip state and the exported Sparkle delegate selectors.
-- Final Python suite: 846 passed, 3 skipped. Focused signing/appcast tests: 106 passed. Ruff formatting and lint passed. Mutable/missing immutability metadata, nonzero and nonnumeric feed expiration, and repeated busy-detach failures are covered.
+- Initial Swift test suite: 612 tests passed across 62 suites, including the staged-update skip state and the exported Sparkle delegate selectors.
+- Initial Python suite: 846 passed, 3 skipped. Focused signing/appcast tests: 106 passed. Ruff formatting and lint passed. Mutable/missing immutability metadata, nonzero and nonnumeric feed expiration, and repeated busy-detach failures are covered.
 - Development app build passed; Developer ID release build and its nested signatures were independently verified. The release plist contains the committed public key, required signed-feed policy and numeric zero failure expiration, and the packaged executable loaded the framework. GitHub reports repository release immutability enabled.
-- The pinned Sparkle tools produced a signed appcast for a temporary DMG with an ephemeral test key. Both the DMG and appcast signatures verified; modifying the signed release notes caused verification to fail. The fixture was never installed or published.
-- Production feed publication and two-build install/relaunch testing on an isolated test user remain release acceptance gates. No version or server pin changed.
+- The pinned Sparkle tools produced a signed appcast for a temporary DMG with an ephemeral test key. Both the DMG and appcast signatures verified; modifying the signed release notes caused verification to fail. That initial fixture was never installed or published.
+- 2026-12-22 — the review fixes at `0dbc38b` passed full local CI (1,031 Python tests, 3 skipped; 628 Swift tests; Ruff and app build), plus tester-mode validation.
+- 2026-12-22 — the isolated standard-user manual upgrade from notarized fixture 0.0.9 (build 9) to 0.0.10 (build 10) succeeded. The update-available and ready-to-install screenshots were captured locally. The running replacement reported build 10, matched the signed update executable byte for byte, and passed nested signature and stapled ticket verification.
+- Connected-client relaunch and retry cases, ordinary-quit automatic installation, staged skip and cancellation, settings/service restoration, system quit, offline rejection and production feed publication remain release acceptance gates. No version or server pin changed.
