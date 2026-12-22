@@ -93,7 +93,9 @@ heads every `UserDefaults` search list including the suite's: the app's reads of
 `restoreOnLaunch` return the arguments (that is how step 6 seeds its wanted set) while its writes go to the
 suite, so a smoke run's own wanted-set writes are not read back. The script seeds and deletes
 the suite, and fails if a hash of `defaults read <bundle id> restore.wanted` differs before and
-after (a read-only isolation check; the value is never printed).
+after (a read-only isolation check; the value is never printed). A nonempty suite also
+disables Sparkle startup, even if the smoke reuses an update-enabled Developer ID build,
+so the updater cannot change real preferences or schedule an installation.
 
 ### Manual UI checklist
 
@@ -389,6 +391,8 @@ verifies the archive before extraction and checks the replacement app's signatur
 never expire (`SUSignedFeedFailureExpirationInterval` is numeric zero). Package updates and key rotation
 before extraction are disabled. A normal app update preserves the bundle identifier,
 model caches and app data. The first update-enabled release must be installed from its DMG.
+The updater pins the HTTPS feed URL from the validated signed bundle for its lifetime;
+legacy `SUFeedURL` preference values cannot override it.
 
 **Signing setup.** The dedicated Keychain account is `ai.pipecat.ServiceToolbar`. The public key is
 tracked in `updates/public-key.txt`. Each release maintainer needs the same private key in their

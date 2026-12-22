@@ -26,6 +26,60 @@ struct AppUpdaterTests {
         #expect(AppUpdater.isConfigured(releaseSettings))
     }
 
+    @Test func smokeSuiteAndReleaseTrustGate() {
+        var configurations: [([String: Any], Bool)] = [(releaseSettings, true), ([:], false)]
+        for key in releaseSettings.keys {
+            var missing = releaseSettings
+            missing.removeValue(forKey: key)
+            configurations.append((missing, false))
+            var invalid = releaseSettings
+            invalid[key] = "invalid"
+            configurations.append((invalid, false))
+        }
+        var local = releaseSettings
+        local["SUFeedURL"] = "https://localhost:8443/appcast.xml"
+        configurations.append((local, true))
+        var insecure = releaseSettings
+        insecure["SUFeedURL"] = "http://localhost:8443/appcast.xml"
+        configurations.append((insecure, false))
+        for suite: String? in [nil, "", "throwaway-smoke-suite"] {
+            let environment = suite.map { [PreferencesDomain.suiteVariable: $0] } ?? [:]
+            for (info, trusted) in configurations {
+                #expect(AppUpdater.isConfigured(info, environment: environment) == (trusted && (suite ?? "").isEmpty))
+            }
+        }
+    }
+
+    @Test func signedFeedWinsOverDefaultsWithoutChangingThem() throws {
+        for feed in [try #require(releaseSettings["SUFeedURL"] as? String), "https://localhost:8443/appcast.xml"] {
+            let id = "ai.pipecat.ServiceToolbar.feed-test.\(UUID().uuidString)"
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).app")
+            let contents = root.appendingPathComponent("Contents")
+            let defaults = try #require(UserDefaults(suiteName: id))
+            defer {
+                defaults.removePersistentDomain(forName: id)
+                try? FileManager.default.removeItem(at: root)
+            }
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            var info = releaseSettings
+            info["SUFeedURL"] = feed
+            info["CFBundleIdentifier"] = id
+            info["CFBundleVersion"] = "1"
+            info["CFBundlePackageType"] = "APPL"
+            let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            try plist.write(to: contents.appendingPathComponent("Info.plist"))
+            let bundle = try #require(Bundle(url: root))
+            let app = AppUpdater(feedURL: feed) { false }
+            let driver = SPUStandardUserDriver(hostBundle: bundle, delegate: nil)
+            let sparkle = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: app)
+            for override: String? in [nil, "https://mirror.example/appcast.xml", "http://localhost:8443/appcast.xml", ""] {
+                defaults.set(override, forKey: "SUFeedURL")
+                #expect(sparkle.feedURL?.absoluteString == feed)
+                #expect(defaults.string(forKey: "SUFeedURL") == override)
+            }
+        }
+    }
+
     @Test func signingFailureNeverExpires() {
         for value: Any in [1, -1, 1_728_000, false, "0"] {
             var altered = releaseSettings
@@ -95,6 +149,7 @@ struct AppUpdaterTests {
         // Sparkle calls optional Objective-C delegate methods. Verify the selectors
         // are exported, without starting an updater against a live app or feed.
         for selector in [
+            "feedURLStringForUpdater:",
             "updater:willInstallUpdateOnQuit:immediateInstallationBlock:",
             "standardUserDriverWillHandleShowingUpdate:forUpdate:state:",
             "updater:userDidMakeChoice:forUpdate:state:",
@@ -124,7 +179,7 @@ struct AppUpdaterTests {
     }
 
     @Test func manualPreparationSurfacesVersionAndRetainsUncertaintyOnFailure() {
-        let app = AppUpdater { false }
+        let app = AppUpdater(feedURL: "https://localhost/appcast.xml") { false }
         let sparkle = unstartedSparkle()
         app.observeManualPreparation(version: "0.8.0")
         #expect(app.availableVersion == "0.8.0")
@@ -160,7 +215,7 @@ struct AppUpdaterTests {
     @Test func preflightApprovalAndRetryFollowSparkleDelegateSequence() {
         for allowed in [false, true] {
             var prompts = 0
-            let app = AppUpdater { prompts += 1; return allowed }
+            let app = AppUpdater(feedURL: "https://localhost/appcast.xml") { prompts += 1; return allowed }
             let sparkle = unstartedSparkle()
             app.observeManualPreparation(version: "0.8.0")
             #expect(app.updaterShouldRelaunchApplication(sparkle) == allowed)

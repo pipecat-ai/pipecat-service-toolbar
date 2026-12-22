@@ -129,6 +129,7 @@ enum SparkleQuitSender {
 /// Unbundled runs, development builds and tester drops have no feed or key.
 @MainActor
 final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+    private let feedURL: String
     private let authorizeRelaunch: @MainActor () -> Bool
     private var relaunchAuthorization: UpdateRelaunchAuthorization = .idle
     private lazy var driver: ToolbarUpdateUserDriver = {
@@ -146,8 +147,9 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     @Published private(set) var stagedUpdate: StagedAppUpdate = .none
 
     static func configured(authorizeRelaunch: @escaping @MainActor () -> Bool) -> AppUpdater? {
-        guard isConfigured(Bundle.main.infoDictionary ?? [:]) else { return nil }
-        let appUpdater = AppUpdater(authorizeRelaunch: authorizeRelaunch)
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard isConfigured(info), let feedURL = info["SUFeedURL"] as? String else { return nil }
+        let appUpdater = AppUpdater(feedURL: feedURL, authorizeRelaunch: authorizeRelaunch)
         do {
             try appUpdater.updater.start()
         } catch {
@@ -165,7 +167,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
         return appUpdater
     }
 
-    init(authorizeRelaunch: @escaping @MainActor () -> Bool) {
+    init(feedURL: String, authorizeRelaunch: @escaping @MainActor () -> Bool) {
+        self.feedURL = feedURL
         self.authorizeRelaunch = authorizeRelaunch
         super.init()
     }
@@ -178,8 +181,9 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
 
     /// Require the full release trust configuration before starting any network
     /// activity. Sparkle verifies the archive, feed and replacement bundle.
-    static func isConfigured(_ info: [String: Any]) -> Bool {
-        guard let feed = info["SUFeedURL"] as? String,
+    static func isConfigured(_ info: [String: Any], environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        guard (environment[PreferencesDomain.suiteVariable] ?? "").isEmpty,
+            let feed = info["SUFeedURL"] as? String,
             let url = URL(string: feed), url.scheme == "https", url.host != nil,
             let key = info["SUPublicEDKey"] as? String,
             Data(base64Encoded: key)?.count == 32,
@@ -191,6 +195,11 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
             && info["SUVerifyUpdateBeforeExtraction"] as? Bool == true
             && info["SUAllowsPackageUpdates"] as? Bool == false
             && info["SUAllowsKeyRotationBeforeExtraction"] as? Bool == false
+    }
+
+    // Sparkle otherwise prefers a persisted SUFeedURL to the signed bundle.
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        feedURL
     }
 
     func checkForUpdates() {
