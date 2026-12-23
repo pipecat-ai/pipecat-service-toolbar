@@ -6,7 +6,6 @@ import PipecatToolbarCore
 
 #if !TOOLBAR_TESTER_BUILD
 import Sparkle
-import Security
 @MainActor
 struct AppUpdaterTests {
     private var releaseSettings: [String: Any] {
@@ -365,24 +364,60 @@ struct AppUpdaterTests {
     }
 
     @Test func senderIdentityRequiresValidAuditTokenAndMatchingCode() throws {
-        var token = audit_token_t()
-        var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &token) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
+        // SwiftPM may execute tests inside its own testing helper with a loaded
+        // test bundle. Use a standalone signed process as the positive identity.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sparkle-sender-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("sender.swift")
+        let url = root.appendingPathComponent("sender")
+        try """
+            import Foundation
+            import Darwin
+            var token = audit_token_t()
+            var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size)
+            let result = withUnsafeMutablePointer(to: &token) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
+                }
             }
+            guard result == KERN_SUCCESS else { exit(1) }
+            FileHandle.standardOutput.write(withUnsafeBytes(of: token) { Data($0) })
+            _ = FileHandle.standardInput.readDataToEndOfFile()
+            """.write(to: source, atomically: true, encoding: .utf8)
+
+        for (executable, arguments) in [
+            ("/usr/bin/xcrun", ["swiftc", source.path, "-o", url.path]),
+            ("/usr/bin/codesign", ["--force", "--sign", "-", url.path]),
+            ("/usr/bin/codesign", ["--verify", "--strict", url.path]),
+        ] {
+            let command = Process()
+            command.executableURL = URL(filePath: executable)
+            command.arguments = arguments
+            try command.run()
+            command.waitUntilExit()
+            try #require(command.terminationStatus == 0, "Could not prepare signed sender fixture")
         }
-        try #require(result == KERN_SUCCESS)
-        let tokenData = withUnsafeBytes(of: token) { Data($0) }
-        var ownCode: SecCode?
-        try #require(SecCodeCopySelf([], &ownCode) == errSecSuccess)
-        let code = try #require(ownCode)
-        var staticCode: SecStaticCode?
-        try #require(SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess)
-        var path: CFURL?
-        try #require(SecCodeCopyPath(try #require(staticCode), [], &path) == errSecSuccess)
-        let url = try #require(path) as URL
+
+        let process = Process()
+        let input = Pipe()
+        let output = Pipe()
+        process.executableURL = url
+        process.standardInput = input
+        process.standardOutput = output
+        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("DYLD_") }
+        try process.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            process.waitUntilExit()
+        }
+        let received = try output.fileHandleForReading.read(upToCount: MemoryLayout<audit_token_t>.size)
+        let tokenData = try #require(received)
+        try #require(tokenData.count == MemoryLayout<audit_token_t>.size)
+        let cached = root.appendingPathComponent("cached-sender")
+        try FileManager.default.copyItem(at: url, to: cached)
         #expect(SparkleQuitSender.matchesHelper(token: tokenData, helperURL: url))
+        #expect(SparkleQuitSender.matchesHelper(token: tokenData, helperURL: cached))
         #expect(!SparkleQuitSender.matchesHelper(token: tokenData, helperURL: URL(filePath: "/usr/bin/true")))
         #expect(!SparkleQuitSender.matchesHelper(token: tokenData, helperURL: URL(filePath: "/nonexistent")))
         #expect(!SparkleQuitSender.matchesHelper(token: Data(), helperURL: url))
