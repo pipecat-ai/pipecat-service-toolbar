@@ -132,7 +132,7 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 - Review fixes: require numeric zero for signed-feed failure expiration at assembly, runtime and publication; require GitHub's explicit immutable release flag; show prepared updates independently of automatic download preferences and resume Sparkle's skip dialog; retry DMG detach up to three times before forcing the read-only volume to detach.
 - Sparkle 2.11.0 requires `SUVerifyUpdateBeforeExtraction` with signed feeds. The bundle also requires the signed feed's bundle identifier and disables package updates and key rotation before extraction.
 - The release framework, updater helper app and Autoupdate executable are signed inside-out. The Developer ID build keeps library validation. Only development builds whose signature lacks a team identifier receive the library-validation exception needed to load the framework.
-- The dedicated Keychain signing key was generated with maintainer approval. Its public key matches `updates/public-key.txt`. A secure team backup and Pages activation are release setup steps.
+- The dedicated Keychain signing key was generated with maintainer approval. Its public key matches `updates/public-key.txt`. GitHub Pages was configured on 2026-12-23 with GitHub Actions as its source and HTTPS enforced. A secure team backup remains a release setup step.
 - The first appcast must be generated after the next stable release is published; the feature branch does not bump the app version or publish a release.
 
 ## Issues & Solutions
