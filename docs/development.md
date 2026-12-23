@@ -434,9 +434,10 @@ feed may have no previous public feed (HTTP 404). Confirm the public feed matche
 file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequent feed must
 advertise a strictly higher build number than every valid or conservatively retained baseline.
 
-**Acceptance before first publication.** On an isolated test Mac or separate test user, create a scratch
-source tree from `git archive HEAD` in a new directory and a private HTTPS static-file origin trusted by that test user. Use a unique test Keychain
-account (for example, `ai.pipecat.ServiceToolbar.fixture`) and never import the production update key.
+**Acceptance before first publication.** On an isolated test Mac, macOS VM or separate test user,
+create a scratch source tree from `git archive HEAD` in a new directory and a private HTTPS
+static-file origin trusted by that test user. Use a unique test Keychain account (for example,
+`ai.pipecat.ServiceToolbar.fixture`) and never import the production update key.
 In the scratch tree, run `swift package resolve` and set `TOOLS="$PWD/.build/artifacts/sparkle/Sparkle/bin"`.
 Generate the fixture key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture`,
 then write its public key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture -p
@@ -473,6 +474,12 @@ approval and the new confirmation reflects current client connections. Decline a
 gear menu retains the warning that the previously approved update may still install and relaunch on
 quit. Approve a retry separately and verify it drains without a second termination prompt. Verify
 that a tampered feed or archive is rejected, and that offline checks leave the current app usable.
+With clients connected and the update relaunch confirmation open, initiate macOS Log Out.
+Confirm the system can finish logging out. After logging in again, check that the old app and
+installer processes have exited, the service listener ports are closed, and the installed bundle
+passes signature verification. Check the termination decision in the unified log when available.
+After a successful upgrade, compare the cached model files against their pre-update paths, sizes,
+modification times and SHA-256 hashes, and verify the wanted services run again on their original ports.
 Use an isolated test key/feed and app state. Never replace a real installed Toolbar or publish test
 builds to the production feed for this check.
 
