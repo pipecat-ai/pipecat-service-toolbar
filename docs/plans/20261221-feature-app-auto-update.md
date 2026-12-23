@@ -123,7 +123,9 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 - [x] Manual signed two-build upgrade and running replacement on an isolated macOS login
 - [x] VM acceptance of automatic installation, staged skip, initial relaunch refusal, delayed retry, service restoration, and invalid/offline payloads
 - [x] VM system logout and downloaded model-cache preservation across signed update
-- [ ] Remaining release acceptance scenarios before first updater-enabled release
+- [x] Nested termination during an outstanding AppKit reply on macOS 27.2.1
+- [ ] Repeat the nested termination reproduction on macOS 15, the minimum supported OS
+- [ ] First updater-enabled stable release and production feed publication
 
 ## Findings
 
@@ -151,4 +153,13 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 - An unavailable HTTPS origin, a modified title in the signed appcast, and a one-byte modification of the signed DMG each produced the expected Sparkle error. Build 9 remained running, with its nested signatures valid and no installer process. Restoring the original feed and DMG made the next manual update succeed.
 - Installed Moonshine alongside Tone in build 9, started both services, and recorded a model-cache manifest of 10 files totaling 270,972,053 bytes, including each path, size, modification time and SHA-256 hash. With two clients connected to Tone, macOS Log Out completed while the update's connected-client approval dialog was open. After login, build 9 remained valid, the Toolbar and installer were stopped, both listener ports were closed, and the cache manifest was identical. The persisted unified log did not retain the system-quit delegate decision.
 - After login, manually opening build 9 restored Tone and Moonshine. A subsequent signed upgrade installed and relaunched build 10 with both listener ports restored (8665 and 9965). All model-cache paths, hashes, sizes and modification times remained identical. Repeated short and longer installer delays also recovered to verified build 10, with the longer attempt preserving the ordinary quit prompt and requiring fresh retry approval. The log did not establish the precise authenticated-quit collision. The focused updater, quit-policy and quit-reason regression suite passed all 48 tests.
-- Exact authenticated-quit delivery/refusal during the ordinary prompt remains unverified in the guest. Focused delegate and quit-policy regressions cover that interleaving. Production feed publication remains a release acceptance gate. No version or server pin changed.
+- 2026-12-22 — review raised the possibility of an authenticated Sparkle quit returning `.terminateCancel` during an outstanding `.terminateLater` reply, stranding the original drain (`QuitGuardPolicy.swift:82`). A minimal AppKit app on macOS 27.2.1 (26B131) returned `.terminateLater` and scheduled `reply(toApplicationShouldTerminate: true)` two seconds later. The maintainer's reproduction and an independent rerun confirmed the following outcomes:
+
+  | Second termination request during the drain | Delegate re-entered? | Result |
+  |---|---|---|
+  | External `kAEQuitApplication` Apple event | No | Original reply completed and the test process exited at 2.38 s |
+  | External `NSRunningApplication.terminate()` | No | Returned `true`, original reply completed, process exited at 2.38 s |
+  | Internal repeated `NSApp.terminate(nil)` | No | Process exited immediately at 0.70 s, before the scheduled reply |
+
+  The pinned Sparkle 2.11.0 `sendTerminationSignal` implementation calls `NSRunningApplication.terminate()` and documents that it sends an Apple quit event ([source at the pinned revision](https://github.com/sparkle-project/Sparkle/blob/bef2743ccad93e1c04e70c44cd80252d90d2637f/Sparkle/InstallerProgress/InstallerProgressAppController.m#L375-L383)). The external request did not reach the delegate's nested-cancel arm. The in-process repeat exited before the original reply, consistent with the intended repeat-quit behavior. Retain the existing defensive quit-policy arms pending minimum-version verification. The portable reproduction and host log are in the ignored `dist/update-acceptance/0dbc38b/termination-repro/` directory. Copy its Swift sources and `run.py` into an isolated macOS 15 VM and run `python3 run.py` with Xcode command-line tools installed. Verify that the external requests preserve the original reply, the internal repeat exits, and no second delegate invocation occurs.
+- The nested-drain result is specific to macOS 27.2.1. The existing macOS 26.6.2 guest did not establish exact authenticated-quit delivery/refusal during an ordinary confirmation prompt, a different interleaving covered by focused delegate and quit-policy regressions. The remaining direct nested-drain acceptance check is macOS 15. Production feed publication remains a release acceptance gate. No version or server pin changed.
