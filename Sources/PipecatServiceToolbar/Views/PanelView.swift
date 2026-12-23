@@ -739,6 +739,12 @@ struct FooterBar: View {
                     "Restore running services on launch",
                     isOn: Binding(get: { app.restoreOnLaunch }, set: { app.restoreOnLaunch = $0 }))
                 Divider()
+#if !TOOLBAR_TESTER_BUILD
+                if let updater = app.updater {
+                    UpdateMenuItems(updater: updater)
+                    Divider()
+                }
+#endif
                 Text(AppVersion.current)
                 Button(quitTitle) { NSApp.terminate(nil) }
                     .keyboardShortcut("q")
@@ -764,6 +770,52 @@ struct FooterBar: View {
 
     private var quitTitle: String { app.quitTitle }
 }
+
+#if !TOOLBAR_TESTER_BUILD
+private struct UpdateMenuItems: View {
+    @ObservedObject var updater: AppUpdater
+
+    var body: some View {
+        switch updater.stagedUpdate {
+        case .none, .installerNotReported:
+            if case .installerNotReported(let version) = updater.stagedUpdate {
+                Text("Installer for update \(version) no longer reported; may install on quit")
+            }
+            Button(updater.availableVersion.map { "Update Available (\($0))…" } ?? "Check for Updates…") {
+                updater.checkForUpdates()
+            }
+            .disabled(!updater.canCheckForUpdates)
+        case .ready(let version):
+            Text("Update \(version) will install on quit")
+            Button("Review Update…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+        case .installRequested(let version):
+            Text("Update \(version) may install on quit")
+            Button("Retry Install and Relaunch…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+        case .skipUnconfirmed(let version):
+            Text("Cancellation of update \(version) unconfirmed; may install on quit")
+            Button("Check for Updates…") { updater.checkForUpdates() }
+                .disabled(!updater.canCheckForUpdates)
+        case .skipping(let version):
+            Text("Cancellation requested for update \(version); may install on quit")
+        }
+        if updater.relaunchMayStillOccur {
+            Text("A previously approved update may still install and relaunch on quit")
+        }
+        // Explicit setter closures avoid Swift 6.2.4's IRGen crash when converting
+        // an actor-isolated instance method reference to a Binding setter.
+        Toggle(
+            "Automatically check for updates",
+            isOn: Binding(get: { updater.automaticChecks }, set: { updater.setAutomaticChecks($0) }))
+        Toggle(
+            "Automatically download future updates (install on quit)",
+            isOn: Binding(get: { updater.automaticDownloads }, set: { updater.setAutomaticDownloads($0) }))
+            .disabled(!updater.automaticChecks)
+    }
+}
+
+#endif
 
 struct IssuedModelToken {
     let id: UUID

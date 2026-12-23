@@ -462,6 +462,7 @@ OUT
 
 _BUILD_SENTINEL = """#!/bin/bash
 touch "$(dirname "$0")/../built"
+printf 'BUILD_MODE=%s/%s/%s\\n' "$TOOLBAR_TESTER_BUILD" "$SIGN_MODE" "$CONFIG"
 """
 
 # The installer strips access lists with macOS `chmod -N`; GNU chmod has no ACL flag. Off macOS
@@ -3212,3 +3213,18 @@ def test_guide_is_linked_from_docs_readme_but_not_the_root_readme():
     assert "tester-install" not in ROOT_README.read_text()
     for link in re.findall(r"\]\((?!https?:)([^)#]+)", GUIDE.read_text()):
         assert (GUIDE.parent / link).exists(), link
+
+
+def test_testers_use_link_free_build(repo):
+    repo.stub(
+        "security",
+        "#!/bin/bash\nprintf '%s\\n' '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \"Code Signing\"'\n",
+    )
+    result = repo.run(
+        TESTER_APP_BUNDLE="__unset__",
+        SIGN_IDENTITY="Code Signing",
+        TOOLBAR_TESTER_BUILD="0",
+        SIGN_MODE="release",
+        CONFIG="debug",
+    )
+    assert "BUILD_MODE=1/dev/release" in result.stdout, result.stderr

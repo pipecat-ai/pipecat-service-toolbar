@@ -23,12 +23,14 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 MACOS_DIR="$(dirname "$SCRIPTS")"
 CONFIG="${CONFIG:-release}"
 SIGN_MODE="${SIGN_MODE:-dev}"
+export TOOLBAR_TESTER_BUILD="${TOOLBAR_TESTER_BUILD:-0}"
 APP="$MACOS_DIR/build/Pipecat Service Toolbar.app"
 EXE=PipecatServiceToolbar
 WORK="$MACOS_DIR/.build/app-staging"
 
 step() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }
+[[ "$TOOLBAR_TESTER_BUILD" == 0 || "$TOOLBAR_TESTER_BUILD" == 1 ]] || die "TOOLBAR_TESTER_BUILD must be 0 or 1"
 
 # Everything a release build can be refused for is checked here, before the build, so a
 # missing setup fails in seconds rather than after compiling.
@@ -38,6 +40,7 @@ case "$SIGN_MODE" in
         TIMESTAMP="--timestamp=none"
         ;;
     release)
+        [[ "$TOOLBAR_TESTER_BUILD" == 0 ]] || die "Release builds require Sparkle"
         step "Checking release signing setup"
         # shellcheck source=lib/release_env.sh
         source "$SCRIPTS/lib/release_env.sh"
@@ -49,6 +52,7 @@ case "$SIGN_MODE" in
         [[ -z "${BUNDLE_ID:-}" ]] || die "SIGN_MODE=release refuses a BUNDLE_ID override"
         SIGN_IDENTITY="$("$SCRIPTS/resolve_release_identity.sh" "$APPLE_TEAM_ID")" || exit 1
         TIMESTAMP="--timestamp"
+        UPDATE_PUBLIC_KEY="$(python3 "$SCRIPTS/publish_appcast.py" --validate-key)" || exit 1
         echo "    Developer ID identity $SIGN_IDENTITY (team $APPLE_TEAM_ID)"
         ;;
     *) die "SIGN_MODE must be dev or release (got '$SIGN_MODE')" ;;
@@ -66,8 +70,12 @@ UV_BIN="$("$SCRIPTS/fetch_uv.sh")"
 echo "    $("$UV_BIN" --version)"
 
 step "Compiling the app ($CONFIG)"
-swift build --package-path "$MACOS_DIR" -c "$CONFIG" --product "$EXE"
-BIN_DIR="$(swift build --package-path "$MACOS_DIR" -c "$CONFIG" --show-bin-path)"
+SWIFT_BUILD_ARGS=(--package-path "$MACOS_DIR")
+if [[ "$TOOLBAR_TESTER_BUILD" == 1 ]]; then
+    SWIFT_BUILD_ARGS+=(--scratch-path "$MACOS_DIR/.build/tester")
+fi
+swift build "${SWIFT_BUILD_ARGS[@]}" -c "$CONFIG" --product "$EXE"
+BIN_DIR="$(swift build "${SWIFT_BUILD_ARGS[@]}" -c "$CONFIG" --show-bin-path)"
 
 step "Rendering the icon"
 ICONSET="$WORK/AppIcon.iconset"
@@ -76,11 +84,33 @@ iconutil -c icns "$ICONSET" -o "$WORK/AppIcon.icns"
 
 step "Assembling $(basename "$APP")"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin" "$APP/Contents/Resources/wheels"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources/bin" "$APP/Contents/Resources/wheels"
 cp "$BIN_DIR/$EXE" "$APP/Contents/MacOS/$EXE"
+if [[ "$TOOLBAR_TESTER_BUILD" == 0 ]]; then
+    FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+    ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
+    # The SwiftPM executable can find Sparkle alongside itself during swift run/test.
+    # The installed app instead has the framework in its standard bundle location.
+    install_name_tool -add_rpath @loader_path/../Frameworks "$APP/Contents/MacOS/$EXE"
+    # This app is unsandboxed, so it needs neither of the optional XPC services.
+    rm -rf "$FRAMEWORK/Versions/Current/XPCServices" "$FRAMEWORK/XPCServices"
+    cp "$MACOS_DIR/.build/artifacts/sparkle/Sparkle/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+fi
 cp "$SCRIPTS/Info.plist" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
+if [[ "$SIGN_MODE" == release ]]; then
+    /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://pipecat-ai.github.io/pipecat-service-toolbar/appcast.xml" "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $UPDATE_PUBLIC_KEY" "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUEnableAutomaticChecks bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUAutomaticallyUpdate bool false' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SURequireSignedFeed bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUSignedFeedFailureExpirationInterval integer 0' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SURequireFeedBundleIdentifier bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUVerifyUpdateBeforeExtraction bool true' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUAllowsPackageUpdates bool false' "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Add :SUAllowsKeyRotationBeforeExtraction bool false' "$APP/Contents/Info.plist"
+fi
 if [[ -n "${BUNDLE_ID:-}" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist"
 fi
@@ -98,8 +128,25 @@ step "Signing (identity: $SIGN_IDENTITY, $SIGN_MODE)"
 # Inside-out: the nested uv binary first, then the bundle seal. A release signature asks
 # Apple's timestamp server, so it needs the network.
 codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$APP/Contents/Resources/bin/uv"
+if [[ "$TOOLBAR_TESTER_BUILD" == 0 ]]; then
+    for nested in "$FRAMEWORK/Versions/Current/Autoupdate" "$FRAMEWORK/Versions/Current/Updater.app" "$FRAMEWORK"; do
+        codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" "$nested"
+    done
+fi
+ENTITLEMENTS="$SCRIPTS/PipecatServiceToolbar.entitlements"
+if [[ "$TOOLBAR_TESTER_BUILD" == 0 && "$SIGN_MODE" == dev ]]; then
+    # Read the signature before matching: under pipefail, `codesign | grep -q` fails whenever
+    # grep exits before codesign finishes writing (SIGPIPE), which would drop the exception.
+    FRAMEWORK_SIGNATURE="$(codesign -dvv "$FRAMEWORK" 2>&1)"
+    if grep -qx 'TeamIdentifier=not set' <<<"$FRAMEWORK_SIGNATURE"; then
+        # Ad-hoc and self-signed development builds have no Developer ID TeamIdentifier.
+        ENTITLEMENTS="$WORK/dev.entitlements"
+        cp "$SCRIPTS/PipecatServiceToolbar.entitlements" "$ENTITLEMENTS"
+        /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$ENTITLEMENTS"
+    fi
+fi
 codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_IDENTITY" \
-    --entitlements "$SCRIPTS/PipecatServiceToolbar.entitlements" "$APP"
+    --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --deep --strict "$APP"
 if [[ "$SIGN_MODE" == "release" ]]; then
     "$SCRIPTS/verify_release_signature.sh" "$APP" "$APPLE_TEAM_ID"

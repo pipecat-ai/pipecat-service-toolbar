@@ -21,6 +21,7 @@ final class AppModel {
 
     let paths: AppPaths
     let services: [ServiceModel]
+    var updater: AppUpdater?
     private(set) var tools: Tools?
     private(set) var manager: EnvironmentManager?
     /// The app-wide phase (`AppLifecycle`): bootstrap, Reset and quit.

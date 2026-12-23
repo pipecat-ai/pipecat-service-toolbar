@@ -37,8 +37,34 @@ The long hexadecimal value must equal the one in the `.sha256` file.
 
 ## Update
 
-Quit the running app first (menu bar icon → **Quit**), then repeat the install steps and choose
-**Replace**. Your models, settings and logs stay where they are.
+Open the toolbar's gear menu and choose **Check for Updates…** or **Update Available…**. The update
+dialog shows release notes and offers to install and relaunch. Automatic checks are enabled by default.
+You can opt into **Automatically download future updates (install on quit)** in the gear menu.
+Automatic downloads are prepared in the background and installed when you quit normally.
+
+The gear menu shows when an update is ready to install on quit. Turning off automatic downloads
+affects future downloads; an update already being prepared or ready to install can still install on quit.
+Choose **Review Update…** to return to Sparkle's update dialog. A manually prepared update may still
+be showing the Ready to Install window, which offers Install and Relaunch. When Sparkle offers
+**Skip This Version**, you can request cancellation. Sparkle does not confirm that the external installer canceled, so the gear menu warns
+that cancellation is unconfirmed and the update may still install on quit. If a later check no longer
+reports the prepared installer, the normal update action returns, with a warning that the previous
+installer may still be active because the installer probe may have timed out. When you choose to relaunch,
+the toolbar asks for confirmation before Sparkle requests the restart. The prompt reports connected
+clients when known. If you decline the first confirmation, Sparkle has not been asked to relaunch.
+Use **Check for Updates…** or **Update Available…** to check again, or **Review Update…** if an update
+is ready. When the toolbar refuses an approved restart (for example, because a quit confirmation
+is already open), retry from Sparkle or choose **Retry Install and Relaunch…** when the gear menu
+offers it. Every retry requires a fresh confirmation of current client connections, including when
+the original quit request was delayed or never received. Once Sparkle has been asked to
+relaunch, declining a retry does not confirm external cancellation. The gear menu warns that a
+previously approved update may still install and relaunch on ordinary quit. A prepared update can
+also install on ordinary quit.
+The usual restore setting applies on
+the next launch.
+
+For an older app without the updater, quit the running app first, then repeat the install steps and
+choose **Replace**. Your models, settings and logs stay where they are with either update method.
 
 If you previously ran a self-signed tester build or a build made from source, macOS asks once again
 for Microphone and Speech Recognition access, because the app is now signed by a different certificate.

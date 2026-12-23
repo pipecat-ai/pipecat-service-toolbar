@@ -333,16 +333,32 @@ and each service's state. The
 retried.
 
 **Quit guard.** `applicationShouldTerminate` decides synchronously through
-`QuitGuardPolicy.decide`: a drain in progress terminates now; a prompt already showing
-answers cancel; a system-initiated quit and the no-client case proceed after the
-shutdown; otherwise it asks (Quit anyway / Cancel). An unknown count asks. The ask carries
-the whole `QuitPrompt` (title, one line per busy service, closing sentence), so the app only
+`QuitGuardPolicy.decide`: a repeated ordinary quit during a drain terminates now, and a Sparkle
+quit during a drain is refused. An ordinary quit prompt already showing cancels incoming
+termination requests. During an update relaunch prompt, a system quit dismisses the prompt
+and starts the drain. Other termination requests are refused while that prompt is open.
+An authenticated Sparkle quit proceeds after shutdown only with current relaunch approval
+outside system shutdown. Without a pending prompt or drain, a system quit and the no-client
+case proceed after shutdown. Otherwise an ordinary quit asks (Quit anyway / Cancel).
+An unknown count asks. The policy returns the whole `QuitPrompt` (title, one line per busy
+service, closing sentence), so the app only
 renders it; when no count could be read the title says clients may be connected. A quit is
 system-initiated when `QuitReason` says so for the Apple Event's reason code, or when the
-`willPowerOffNotification` flag is set (the app sets it synchronously on the main queue, so
-a terminate in the same turn sees it, and begins the quit in that same turn). The delegate passes its real drain, prompt and
-system-quit state to `decide`, which evaluates the blocking `lsof` count only when none of
-those arms has already decided.
+`willPowerOffNotification` flag is set. The app sets it synchronously on the main queue,
+begins shutdown and dismisses any update relaunch prompt in that same turn. The delegate passes
+its real drain, prompt and system-quit state to `decide`, which evaluates the blocking `lsof` count only when none of
+those arms has already decided. Sparkle's relaunch approval is armed only after user confirmation
+and recognized only for a quit Apple Event whose OS audit token identifies the signed embedded
+Sparkle updater helper. An authenticated helper quit consumes or expires the local approval even
+when AppKit refuses termination during a prompt, a drain or system shutdown. Sparkle 2.11.0 checks
+the should-relaunch delegate on every attempt but only sends will-relaunch once per installer driver.
+Every retry expires any outstanding approval before presenting a fresh confirmation, even if the
+previous quit event was never delivered. The new approval rearms locally in should-relaunch. The app retains
+the possibility of an external relaunch across aborts and later cycles once will-relaunch has been
+reported, because aborting Sparkle's update session is no confirmation of installer cancellation.
+Ordinary quits continue through the client guard. The standard Sparkle
+driver also reports manual preparation to the gear menu before the installation/relaunch button
+is pressed.
 
 **Counting.** `PortProbe.clientCounts` runs one bounded `lsof` call. `ConnectionCount` reads
 its output. Per owned port, it counts server-side rows. The server-side mirrors of the app's

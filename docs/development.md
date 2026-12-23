@@ -93,7 +93,9 @@ heads every `UserDefaults` search list including the suite's: the app's reads of
 `restoreOnLaunch` return the arguments (that is how step 6 seeds its wanted set) while its writes go to the
 suite, so a smoke run's own wanted-set writes are not read back. The script seeds and deletes
 the suite, and fails if a hash of `defaults read <bundle id> restore.wanted` differs before and
-after (a read-only isolation check; the value is never printed).
+after (a read-only isolation check; the value is never printed). A nonempty suite also
+disables Sparkle startup, even if the smoke reuses an update-enabled Developer ID build,
+so the updater cannot change real preferences or schedule an installation.
 
 ### Manual UI checklist
 
@@ -253,12 +255,12 @@ in a git-ignored `.env`, and the maintainers' private signing note says where to
    delete the downloaded file. `security find-identity -v -p codesigning` must list
    `Developer ID Application: <Team> (<TEAMID>)`.
 2. `cp .env.example .env` and set `APPLE_TEAM_ID`. `.env` is parsed, never executed, and only release
-   builds (`SIGN_MODE=release`), `just app-dmg` and `just app-dmg-doctor` read it; a variable set and non-empty in
+   builds (`SIGN_MODE=release`), `just app-dmg`, `just app-dmg-doctor` and `just app-appcast` read it; a variable set and non-empty in
    the environment wins over it (an empty one counts as unset).
 3. `SIGN_MODE=release just app-build`. Every refusal (no Team ID, no identity, several identities, a
    `BUNDLE_ID` override, a debug build) happens before compiling. After signing,
-   `scripts/verify_release_signature.sh` checks the bundle and the nested `uv`: Developer ID chain,
-   Team ID, hardened runtime, secure timestamp, no `get-task-allow`.
+   `scripts/verify_release_signature.sh` checks the bundle, the nested `uv` and Sparkle helpers: Developer ID chain,
+   Team ID, hardened runtime, secure timestamp, no `get-task-allow` or `disable-library-validation` entitlements.
 
 ## Notarized DMG
 
@@ -362,8 +364,9 @@ gh release edit v<version> --draft=false
 ```
 
 Create the release as a draft with the files attached, and publish it only after the draft looks right.
-This repository can have GitHub's immutable releases on (`gh api repos/pipecat-ai/pipecat-service-toolbar/immutable-releases`
-shows `enabled`). Then a published release cannot gain or lose assets, and its tag name is reserved for good: it
+Enable GitHub's immutable releases before publishing an updater-enabled release
+(`gh api repos/pipecat-ai/pipecat-service-toolbar/immutable-releases` must report `enabled: true`). Then a
+published release cannot gain or lose assets, and its tag name is reserved for good: it
 cannot be reused for a release even after the release is deleted, and turning the setting off does not lift
 that. Never publish first and attach the DMG afterwards. `/skein:release` publishes without assets, so do not use it
 for an app release; use the commands above. 0.5.0 was lost this way and shipped as `v0.5.0-b476`.
@@ -371,10 +374,114 @@ for an app release; use the commands above. 0.5.0 was lost this way and shipped 
 Afterwards download the asset, check it against the `.sha256`, and confirm `gh release view v<version>` shows
 the tag on the commit you built.
 
+For an updater-enabled release, also publish the [signed appcast](#software-updates) after these checks.
+
 `DMG_SKIP_NOTARIZE=1 just app-dmg` is a rehearsal: it signs but skips Apple's notary service, and the
 name ends in `-UNNOTARIZED`. It still needs the network: signing asks Apple's timestamp service for
 secure timestamps. Never share one. `DMG_APP_BUNDLE` packages a prebuilt bundle and is for tests only; the
 name then ends in `-TESTBUNDLE`. A rehearsal may overwrite an earlier rehearsal.
+
+### Software updates
+
+Normal development and release builds embed the pinned Sparkle framework from SwiftPM. Self-signed
+tester packages compile without Sparkle so their archives remain free of symbolic links. Only Developer ID release builds configure
+the production feed. The feed at `https://pipecat-ai.github.io/pipecat-service-toolbar/appcast.xml`
+and the versioned GitHub release DMG both carry Ed25519 signatures. Sparkle authenticates the feed,
+verifies the archive before extraction and checks the replacement app's signature. Feed signing failures
+never expire (`SUSignedFeedFailureExpirationInterval` is numeric zero). Package updates and key rotation
+before extraction are disabled. A normal app update preserves the bundle identifier,
+model caches and app data. The first update-enabled release must be installed from its DMG.
+The updater pins the HTTPS feed URL from the validated signed bundle for its lifetime;
+legacy `SUFeedURL` preference values cannot override it.
+
+**Signing setup.** The dedicated Keychain account is `ai.pipecat.ServiceToolbar`. The public key is
+tracked in `updates/public-key.txt`. Each release maintainer needs the same private key in their
+login Keychain. From the repository root run `swift package resolve` to stage the pinned tools in
+`.build/artifacts/sparkle/Sparkle/bin`. To check the current Keychain public key, run:
+
+```bash
+.build/artifacts/sparkle/Sparkle/bin/generate_keys --account ai.pipecat.ServiceToolbar -p
+```
+
+It must match `updates/public-key.txt`. For initial setup only, omit `-p` to create the key.
+Use Sparkle's `generate_keys --account ai.pipecat.ServiceToolbar -x <private-file>` to export a backup
+directly to a private location and add it to the team's password manager; import it on another
+release Mac with `-f <private-file>`. Remove temporary exports after confirming the backup. Never
+commit exported keys or print them. The updater's trust key is separate from the Apple signing key.
+
+**Publish the feed.** Configure the repository's GitHub Pages source to GitHub Actions once. After
+publishing the stable immutable release and verifying its assets, run `just app-appcast v<version>` on the
+release Mac. This downloads the canonical DMG and its checksum from the published release, verifies
+the checksum, notarization, bundle configuration, embedded Sparkle framework, executable linkage
+and Keychain key, and generates a signed appcast
+with embedded release notes. The release's GitHub API metadata must report `immutable: true` before
+any asset is signed. Only `updates/appcast.xml` is written, after verification of both
+signatures and the enclosure URL. Commit this file on a focused branch and merge the PR. The Pages
+workflow deploys the exact signed bytes from the current `main`, including on reruns. It checks
+the candidate against the committed Ed25519 public key and canonical Sparkle XML shape, verifies
+immutable release metadata and downloads the DMG to verify its checksum, length and Ed25519
+archive signature.
+The publisher and Pages use OpenSSL 3 or later for public-key verification (install it on the release
+Mac if needed). Release builds, publication and deployment require full Git history and the public
+key from its first committed first-parent revision. Rotation requires a separately reviewed migration.
+Authenticated canonical worktree, prior first-parent feed revisions and currently served
+feeds constrain build progression when their immutable release and archive signature validate.
+A prior feed whose archive or release metadata is invalid may be replaced. A missing historical
+release retains its authenticated build floor. Network and verification-tool failures stop publication. The publisher checks these
+baselines before downloading artifacts and again under its publication lock. An identical signed same-build
+replay is allowed by Pages. The first published
+feed may have no previous public feed (HTTP 404). Confirm the public feed matches the committed
+file byte for byte. Never advertise a tester drop, draft or rehearsal. A subsequent feed must
+advertise a strictly higher build number than every valid or conservatively retained baseline.
+
+**Acceptance before first publication.** On an isolated test Mac, macOS VM or separate test user,
+create a scratch source tree from `git archive HEAD` in a new directory and a private HTTPS
+static-file origin trusted by that test user. Use a unique test Keychain account (for example,
+`ai.pipecat.ServiceToolbar.fixture`) and never import the production update key.
+In the scratch tree, run `swift package resolve` and set `TOOLS="$PWD/.build/artifacts/sparkle/Sparkle/bin"`.
+Generate the fixture key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture`,
+then write its public key with `"$TOOLS/generate_keys" --account ai.pipecat.ServiceToolbar.fixture -p
+> updates/public-key.txt`. Replace the hardcoded `SUFeedURL` in the scratch copy of
+`scripts/build_app.sh` with the HTTPS test origin's `appcast.xml`. Keep the remaining trust settings
+and bundle ID intact.
+Initialize a new fixture-only Git repository in the scratch tree and commit the fixture public key
+as its first key revision before building. This gives the release preflight an isolated signing-key
+history.
+
+Set two successive versions and increasing build numbers in the scratch clone's `app-version.json`.
+For each, run `SIGN_MODE=release just app-build` with the test user's authorized Developer ID setup,
+and save the resulting signed bundle outside the build directory before building the next version.
+Install the older fixture in a test-user-only location. For the newer bundle, stage it as
+`Pipecat Service Toolbar.app` in an otherwise empty directory, then create a DMG with
+`hdiutil create -srcfolder <stage-dir> -fs APFS -format ULFO <fixture-dir>/fixture.dmg`.
+Sign the DMG with the same Developer ID and submit/staple it using the notarization steps above.
+The app must also be notarized and stapled before creating the DMG. Generate the test feed with
+`"$TOOLS/generate_appcast" --account ai.pipecat.ServiceToolbar.fixture --maximum-deltas 0
+--download-url-prefix https://<test-host>/ <fixture-dir>`. Place the DMG and generated appcast on
+the test origin. Run `"$TOOLS/sign_update" --account ai.pipecat.ServiceToolbar.fixture --verify
+<fixture-dir>/appcast.xml`, then verify the DMG with the same command using its path and the
+`sparkle:edSignature` value from the appcast enclosure as the last argument. Keep the production publisher and Pages workflow out of this rehearsal.
+
+With the two signed fixture builds and test feed available, check manual install/relaunch, automatic
+install on ordinary quit, disable future automatic downloads after staging an update, explicitly skip
+the prepared update, observe the unconfirmed cancellation warning, and verify whether quitting keeps
+the old build. With clients connected, choose Install and Relaunch, decline the toolbar's confirmation,
+and then quit normally. Confirm the toolbar does not relaunch. Repeat from the older fixture, approve
+the relaunch, and verify restoration of previously running services, preferences and existing model caches.
+When an authenticated updater quit is refused during an ordinary quit prompt, dismiss the prompt and
+retry. Repeat with a delayed or undelivered original quit request. Verify every retry expires earlier
+approval and the new confirmation reflects current client connections. Decline a retry and verify the
+gear menu retains the warning that the previously approved update may still install and relaunch on
+quit. Approve a retry separately and verify it drains without a second termination prompt. Verify
+that a tampered feed or archive is rejected, and that offline checks leave the current app usable.
+With clients connected and the update relaunch confirmation open, initiate macOS Log Out.
+Confirm the system can finish logging out. After logging in again, check that the old app and
+installer processes have exited, the service listener ports are closed, and the installed bundle
+passes signature verification. Check the termination decision in the unified log when available.
+After a successful upgrade, compare the cached model files against their pre-update paths, sizes,
+modification times and SHA-256 hashes, and verify the wanted services run again on their original ports.
+Use an isolated test key/feed and app state. Never replace a real installed Toolbar or publish test
+builds to the production feed for this check.
 
 ### Troubleshooting
 

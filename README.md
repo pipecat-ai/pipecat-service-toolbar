@@ -15,6 +15,9 @@ Requires **Apple Silicon and macOS 15+**; Apple Speech needs **macOS 26+**.
 **Got a DMG?** Open it, drag the app to Applications and launch it; see
 [Install the app](docs/install.md). Maintainers building a shareable DMG: follow
 [Notarized DMG](docs/development.md#notarized-dmg); the credentials are in the team's password manager.
+Install the first updater-enabled release from its DMG. Use **Check for Updates…** in the
+gear menu, or enable automatic downloads for installation on quit.
+See [Software updates](docs/install.md#update) for update and restart controls.
 
 To build from source, install **Xcode 26+** (including the macOS 26 SDK),
 [uv](https://docs.astral.sh/uv/), and `just`.
@@ -99,7 +102,7 @@ For STT setup, consult the
 | [Using the toolbar](docs/usage.md) | Menu controls, external servers, restore, quit, caches and logs |
 | [Services and models](docs/services.md) | Ports, model IDs, variants, licences and runtimes |
 | [Local model API](docs/model-api.md) | Discover models and speech endpoints, check connection counts, and enable authenticated start and stop |
-| [Development](docs/development.md) | Build, signing, tests, smoke checks and server pins |
+| [Development](docs/development.md) | Build, signing, tests, smoke checks, server pins and signed update publishing |
 | [Architecture](docs/architecture.md) | Components, lifecycle, protocols, packaging and security |
 | [Migration and compatibility](docs/migration.md) | Existing installations, versioning and server-pin checklist |
 

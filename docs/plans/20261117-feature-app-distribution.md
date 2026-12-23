@@ -1524,6 +1524,10 @@ checked). Homebrew is still Phase 8 and has not started.
 
 ## Findings
 
+- 2026-12-21: The separate [in-app software updates plan](20261221-feature-app-auto-update.md)
+  adds Sparkle to Developer ID releases. When a future Homebrew cask consumes updater-enabled
+  releases, revisit the original `auto_updates` decision before shipping the cask.
+
 Review fixes accepted on 2026-11-17. The latest eight findings are addressed in the contract:
 separate prerequisite and publication gates; explicit call flow; shared locking; developer ownership guards;
 complete-release assembly after installer implementation; workflow policy tests; successful uninstall/zap tests.
