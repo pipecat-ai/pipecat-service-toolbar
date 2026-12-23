@@ -35,8 +35,10 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 ### Added
 
 - Developer ID releases can check for and install signed application updates from the gear menu.
-  Automatic downloads are optional, with installation on quit or an explicit option to skip a
-  prepared update. Installation uses the existing graceful shutdown.
+  Automatic downloads are optional. Prepared updates can install on ordinary quit, even after
+  future downloads are disabled. Review the update to request cancellation, and check the gear
+  menu for pending installer warnings. Explicit relaunch and every retry ask for fresh approval
+  before the existing graceful shutdown. Installed models and settings are preserved.
 
 ## [0.7.0] - 2026-12-20
 
