@@ -17,6 +17,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 
 | App version | Shipped as | Date |
 |---|---|---|
+| 0.8.0 | Signed in-app updates (build 480) | 2026-12-23 |
 | 0.7.0 | Local model discovery and opt-in lifecycle control (build 479) | 2026-12-20 |
 | 0.6.0 | Gated Phonon 4.5M, 6.8M and 13.3M, TTS 0.10.1 and STT 0.7.2 (build 477) | 2026-12-15 |
 | 0.5.0 | Cohere Transcribe, STT 0.7.0 and the version in the gear menu (build 476) | 2026-12-14 |
@@ -30,7 +31,7 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
 | 0.2.0 | 0.8.0 | 2026-10-27 |
 | 0.1.0 | 0.7.0 (first release) | 2026-10-25 |
 
-## [Unreleased]
+## [0.8.0] - 2026-12-23
 
 ### Added
 
@@ -39,6 +40,8 @@ with, and are renumbered here as the app's own history. Dates are unchanged. The
   future downloads are disabled. Review the update to request cancellation, and check the gear
   menu for pending installer warnings. Explicit relaunch and every retry ask for fresh approval
   before the existing graceful shutdown. Installed models and settings are preserved.
+- 0.8.0 is the first release that can update itself: install it from its DMG. Later releases
+  arrive through the updater.
 
 ## [0.7.0] - 2026-12-20
 
