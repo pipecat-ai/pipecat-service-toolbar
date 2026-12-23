@@ -1,0 +1,26 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Pipecat Service Toolbar</title>
+        <sparkle:bundleIdentifier>ai.pipecat.ServiceToolbar</sparkle:bundleIdentifier>
+        <item>
+            <title>0.8.0</title>
+            <pubDate>Wed, 23 Dec 2026 11:53:15 -0800</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/pipecat-ai/pipecat-service-toolbar/releases/tag/v0.8.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>480</sparkle:version>
+            <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[### Added
+
+- Developer ID releases can check for and install signed application updates from the gear menu. Automatic downloads are optional. Prepared updates can install on ordinary quit, even after future downloads are disabled. Review the update to request cancellation, and check the gear menu for pending installer warnings. Explicit relaunch and every retry ask for fresh approval before the existing graceful shutdown. Installed models and settings are preserved.
+- 0.8.0 is the first release that can update itself: install it from its DMG. Later releases arrive through the updater.
+]]></description>
+            <enclosure url="https://github.com/pipecat-ai/pipecat-service-toolbar/releases/download/v0.8.0/Pipecat-Service-Toolbar-0.8.0-b480.dmg" length="21447110" type="application/octet-stream" sparkle:edSignature="gefKBKGK/0vtsg2qc17YPpwMya7wDi0NZ/bdo7BEidFBY+kAmBiuUosBlGc29JTrHKYcjKCS3xVNrwl80tK2Dg=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: syw+IhKJwoMn9hoYG+qPQ/VZ4bHVglxi0tbQOXEzCmB/tl9rXmLmXkJsDNBKkgXY+3iuCB9eulL+QpqzrSqCCQ==
+length: 2079
+-->
