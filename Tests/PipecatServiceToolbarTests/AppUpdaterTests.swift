@@ -163,12 +163,19 @@ struct AppUpdaterTests {
     }
 
     @Test func manualPreparationHasAnObservingStandardDriver() {
-        #expect(NSClassFromString("ToolbarUpdateUserDriver") != nil)
+        // Exercise the same initialization path as AppUpdater. Inspect methods
+        // declared by this class so an inherited implementation cannot pass.
+        let driver = ToolbarUpdateUserDriver(hostBundle: .main, delegate: nil)
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(type(of: driver), &count) else {
+            Issue.record("The observing driver has no Objective-C methods")
+            return
+        }
+        defer { free(methods) }
+        let declared = Set((0..<Int(count)).map { NSStringFromSelector(method_getName(methods[$0])) })
         for name in ["showUpdateFoundWithAppcastItem:state:reply:", "showReadyToInstallAndRelaunch:"] {
-            let selector = NSSelectorFromString(name)
-            let original = class_getInstanceMethod(SPUStandardUserDriver.self, selector)
-            #expect(original != nil)
-            #expect(class_getInstanceMethod(ToolbarUpdateUserDriver.self, selector) != original)
+            #expect(SPUStandardUserDriver.instancesRespond(to: NSSelectorFromString(name)))
+            #expect(declared.contains(name), "Missing driver override \(name)")
         }
     }
 

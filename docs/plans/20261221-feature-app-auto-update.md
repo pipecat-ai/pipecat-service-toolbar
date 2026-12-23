@@ -138,6 +138,7 @@ Targeted updater configuration and release-tool tests. Existing shutdown and res
 ## Issues & Solutions
 
 - Hosted Xcode 26.3 (Swift 6.2.4) crashed during IR generation of the update menu's Bool binding setter reabstraction thunk. Both actor-isolated setter method references now use explicit closures, matching the existing gear menu bindings. All three hosted CI jobs passed on `1df7f91`.
+- The 2026-12-23 hosted macOS 15 run compiled successfully but terminated with signal 11 on entry to `manualPreparationHasAnObservingStandardDriver`. The revised test initializes the actual observing driver and checks the Objective-C methods declared by its class, preserving coverage of both overrides while avoiding the previous runtime-name lookup and opaque method-pointer comparison. All 628 local Swift tests passed sequentially.
 
 ## Final Results
 
